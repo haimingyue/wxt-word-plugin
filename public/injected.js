@@ -58,19 +58,30 @@
     }
   }
 
-  function readPlayerResponse() {
-    const direct = parseJsonSafe(window.ytInitialPlayerResponse);
-    if (direct) return direct;
-
-    const ytcfgPlayer = parseJsonSafe(
-      window?.ytcfg?.get?.('PLAYER_RESPONSE') || window?.ytcfg?.data_?.PLAYER_RESPONSE
-    );
-    if (ytcfgPlayer) return ytcfgPlayer;
-
-    const moviePlayerResponse = parseJsonSafe(window?.ytplayer?.config?.args?.player_response);
-    if (moviePlayerResponse) return moviePlayerResponse;
-
-    return null;
+  function readPlayerResponse(videoId) {
+    // SPA navigation may leave the first video's bootstrap response in place.
+    const player = document.getElementById('movie_player');
+    const candidates = [
+      () => player?.getPlayerResponse?.(),
+      () => document.querySelector('ytd-watch-flexy')?.playerData?.playerResponse,
+      () => window.ytInitialPlayerResponse,
+      () => window.ytcfg?.get?.('PLAYER_RESPONSE') || window.ytcfg?.data_?.PLAYER_RESPONSE,
+      () => window.ytplayer?.config?.args?.player_response
+    ];
+    for (const read of candidates) {
+      try {
+        const response = parseJsonSafe(read());
+        const id = response?.videoDetails?.videoId;
+        if (id && id !== videoId) continue;
+        const tracks = extractCaptionTracks(response).filter(track => {
+          const url = new URL(track.baseUrl, location.origin);
+          const trackId = url.searchParams.get('v');
+          return (!trackId || trackId === videoId) && isAllowedYoutubeUrl(url.href);
+        });
+        if (tracks.length) return tracks;
+      } catch (_) {}
+    }
+    return [];
   }
 
   function extractCaptionTracks(playerResponse) {
@@ -137,8 +148,8 @@
   function resolveTrack(requestedVideoId, attempt) {
     const locationVideoId = getVideoIdFromLocation();
     const videoId = String(requestedVideoId || locationVideoId).trim();
-    const playerResponse = readPlayerResponse();
-    const tracks = extractCaptionTracks(playerResponse);
+    if (!videoId || videoId !== locationVideoId) return;
+    const tracks = readPlayerResponse(videoId);
     const preferred = pickPreferredTrack(tracks);
     if (preferred) {
       emitTrack(buildPayload(preferred, videoId, 'OK'));
@@ -152,7 +163,10 @@
       return;
     }
 
-    emitTrack(buildPayload(null, videoId, 'NO_SUBTITLES'));
+    const bootstrap = window.ytInitialPlayerResponse;
+    const needsLogin = bootstrap?.playabilityStatus?.status === 'LOGIN_REQUIRED' &&
+      (!bootstrap.videoDetails?.videoId || bootstrap.videoDetails.videoId === videoId);
+    emitTrack(buildPayload(null, videoId, needsLogin ? 'LOGIN_REQUIRED' : 'NO_SUBTITLES'));
   }
 
   function handleWindowMessage(event) {

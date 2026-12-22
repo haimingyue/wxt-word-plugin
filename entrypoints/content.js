@@ -1,7 +1,27 @@
+import { createPageTranslation } from '../lib/pageTranslation.js';
+import { exclude, pageUI } from '../lib/pageBlocks.js';
+import { createParagraphStars } from '../lib/paragraphStars.js';
+import { createReadingTranslation, selectionKind } from '../lib/readingTranslation.js';
+import { mountSubtitleDownload } from '../lib/subtitleDownload.js';
+import { createCaptionReader, sentenceTimeline, segmentOffsets } from '../lib/captionSentences.js';
+import { createSubtitleQueue, cueAt } from '../lib/subtitleQueue.js';
+import { watchTranscript } from '../lib/youtubeTranscript.js';
+import { selectionContext, canLookupExpression, translationParts } from '../lib/selection.js';
+import { createWordLookup, createSentenceLookup, mountLookup, renderDictionary, toggleEnglish, createPageLookups } from '../lib/wordLookup.js';
+import '../lib/content.css';
+import '../lib/wordLookup.css';
+import '../lib/paragraphStars.css';
+
+export default defineContentScript({
+  matches: ['<all_urls>'],
+  runAt: 'document_idle',
+  main: mountReader
+});
+
+function mountReader() {
 const PANEL_ID = 'anki-example-panel';
 const TOAST_ID = 'anki-example-toast';
 const MEANING_PANEL_ID = 'deepseek-meaning-panel';
-const EXTENSION_PREFS_STORAGE_KEY = 'extraWordPrefsV1';
 const MEANING_MAX_LEN = 64;
 const AUDIO_WAVES_ICON = chrome.runtime.getURL('assets/audio-waves.png');
 const AUTO_POPUP_COOLDOWN_MS = 600;
@@ -15,9 +35,6 @@ const YT_RT_TARGET_PLAYER_FULL_CLASS = 'yt-rt-target-player-full-bleed';
 const YT_RT_TARGET_PLAYER_CONTAINER_CLASS = 'yt-rt-target-player-container';
 const YT_RT_TARGET_SECONDARY_CLASS = 'yt-rt-target-secondary';
 const YT_RT_HIDE_NATIVE_CAPTIONS_CLASS = 'yt-rt-hide-native-captions';
-const YT_RT_MAX_ITEMS = 2000;
-const YT_RT_DEBOUNCE_MS = 120;
-const YT_RT_SEEK_LEAD_SECONDS = 1.0;
 const YT_CAPTION_TRACK_MESSAGE_TYPE = 'YT_CAPTION_TRACK';
 const YT_CAPTION_TRACK_REQUEST_TYPE = 'YT_CAPTION_TRACK_REQUEST';
 const YT_SUBTITLE_FETCH_REQUEST_TYPE = 'YT_SUBTITLE_FETCH_REQUEST';
@@ -25,70 +42,14 @@ const YT_SUBTITLE_FETCH_RESPONSE_TYPE = 'YT_SUBTITLE_FETCH_RESPONSE';
 const YT_CAPTION_BRIDGE_SCRIPT_ID = 'yt-caption-bridge-script';
 const YT_CAPTION_BRIDGE_TIMEOUT_MS = 2400;
 const YT_CAPTION_BRIDGE_FETCH_TIMEOUT_MS = 4200;
-const YT_PAGE_FETCH_BACKOFF_MS = [400, 900, 1800];
-const YT_PERF_SCAN_DELAYS_MS = [500, 1000, 2000];
-const YT_RT_AD_RETRY_MS = 1500;
-const YT_RT_HTML_RETRY_COOLDOWN_MS = 6000;
-const YT_RT_HTML_HARD_COOLDOWN_MS = 30000;
+const YT_PAGE_FETCH_BACKOFF_MS = [200, 500];
+const YT_PERF_SCAN_DELAYS_MS = [150, 350, 700];
 const YT_RT_OVERLAY_POS_KEY = 'yt-rt-overlay-pos-v2';
 const YT_RT_ENABLED_STORAGE_KEY = 'yt-rt-enabled-v1';
-const YT_RT_FAST_PREFETCH_AHEAD = 1;
-const YT_RT_FAST_TIMEOUT_MS = 4200;
-const YT_RT_ACTIVE_PREFETCH_AHEAD = 1;
-const YT_RT_PLAYBACK_SYNC_MS = 120;
-const YT_RT_TRANSLATE_WINDOW_AHEAD = 12;
-const YT_RT_TRANSLATE_WINDOW_BEHIND = 2;
-const YT_RT_SEEK_WINDOW_AHEAD = 10;
-const YT_RT_SEEK_WINDOW_BEHIND = 3;
-const YT_RT_SEEK_JUMP_SECONDS = 2;
-const YT_RT_INITIAL_ACTIVE_SKIP_COUNT = 0;
-const YT_RT_BUDGET_TOTAL = 300;
-const YT_RT_BUDGET_SEEK_RESERVE = 80;
 const YT_RT_FULL_TRANSCRIPT_RETRY_MS = 5000;
 const YT_RT_FULL_TRANSCRIPT_RETRY_HTML_MS = 12000;
 const YT_RT_FULL_TRANSCRIPT_RETRY_NO_SUB_MS = 45000;
 const YT_RT_FULL_TRANSCRIPT_RETRY_FAIL_MS = 10000;
-const YT_RT_ACTIVE_GROUP_MAX_SEGMENTS = 14;
-const YT_RT_ACTIVE_GROUP_TIMEOUT_MS = 9000;
-const YT_RT_FAST_STANDBY_CHUNKS = 1;
-const YT_RT_CHUNK_RETRY_COOLDOWN_MS = 3500;
-const YT_RT_BACKFILL_STEP_BATCH = 4;
-const YT_RT_BACKFILL_BATCH_TRANSLATE_SIZE = 100;
-const YT_RT_BACKFILL_BATCH_RPC_SIZE = 20;
-const YT_RT_TRANSLATE_RPC_FIXED_SIZE = 5;
-const YT_RT_NEXT_CHUNK_PREFETCH_TRIGGER_OFFSET = 2;
-const YT_RT_SHORT_SENTENCE_MAX_CHARS = 16;
-const YT_RT_SHORT_SENTENCE_MAX_WORDS = 4;
-const YT_RT_SHORT_SENTENCE_MAX_DURATION_SECONDS = 1.1;
-const YT_RT_SHORT_SENTENCE_MERGE_GAP_SECONDS = 0.28;
-const YT_RT_BACKFILL_GROUP_TARGET_SEGMENTS = 5;
-const YT_RT_BACKFILL_GROUP_MAX_SEGMENTS = 18;
-const YT_RT_BACKFILL_GROUP_MIN_SEGMENTS = 6;
-const YT_RT_BACKFILL_GROUP_MAX_CHARS = 1200;
-const YT_RT_BACKFILL_GROUP_MAX_GAP_SECONDS = 3.5;
-const YT_RT_BACKFILL_IDLE_DELAY_MS = 140;
-const YT_RT_BACKFILL_RETRY_COOLDOWN_MS = 1800;
-const YT_RT_BACKFILL_BATCH_TIMEOUT_MS = 9000;
-const YT_RT_BACKFILL_TIMESLICE_INTERVAL_MS = 1000;
-const YT_RT_BACKFILL_TIMESLICE_REFILL_BATCHES = 1;
-const YT_RT_BACKFILL_TIMESLICE_MAX_BATCHES = 2;
-const YT_RT_ACTIVE_WATCHDOG_DELAY_MS = 650;
-const YT_RT_IMMEDIATE_TIMEOUT_MS = 1800;
-const YT_RT_IMMEDIATE_RETRY_COOLDOWN_MS = 500;
-const YT_RT_PREFETCH_BUFFER_AHEAD_SECONDS = 12;
-const YT_RT_PREFETCH_BUFFER_BEHIND_SECONDS = 2;
-const YT_RT_PREFETCH_MAX_GROUP_SEGMENTS = 8;
-const YT_RT_PREFETCH_MAX_GROUP_CHARS = 900;
-const YT_RT_PREFETCH_RETRY_COOLDOWN_MS = 1600;
-const YT_RT_BACKFILL_RETRY_LONG_COOLDOWN_MS = 5000;
-const YT_RT_REASON_LOG_DEDUP_MS = 1400;
-const YT_RT_REASON_LOG_MAX = 1200;
-const PAGE_TRANSLATION_VIEWPORT_MARGIN_PX = 360;
-const PAGE_TRANSLATION_SCROLL_DEBOUNCE_MS = 180;
-const YT_RT_FLAG_COLD_START_SKIP_COUNT_KEY = 'ytRtColdStartSkipCount';
-const YT_RT_FLAG_FAST_LANE_VARIABLE_BATCH_KEY = 'ytRtFastLaneVariableBatchEnabled';
-const YT_RT_FLAG_BACKFILL_TIMESLICE_KEY = 'ytRtBackfillTimesliceEnabled';
-const YT_RT_FLAG_DEBUG_REASON_CODE_KEY = 'ytRtDebugReasonCodeEnabled';
 const YT_RT_FLAG_RIGHT_PANEL_SHOW_TRANSLATION_KEY = 'ytRtRightPanelShowTranslation';
 /**
  * Message protocol:
@@ -99,13 +60,19 @@ const YT_RT_FLAG_RIGHT_PANEL_SHOW_TRANSLATION_KEY = 'ytRtRightPanelShowTranslati
 let preferredTtsAccent = 'us';
 let lastAutoPopupSelection = '';
 let lastAutoPopupAt = 0;
-let selectionMeaningEnabled = true;
-let pageTranslationInFlight = false;
-let pageTranslationApplied = false;
-const pageTranslationRecords = [];
-let pageTranslationModeEnabled = false;
-let pageTranslationScrollTimer = 0;
-let pageTranslationScrollBound = false;
+let selectionMeaningEnabled = false;
+let paragraphStarsEnabled = false;
+const pageLookups = createPageLookups();
+const translationTransport = {
+  send: (requestId, parts, context) => safeSendMessageAsync({
+    type: 'club-page', payload: { requestId, parts, context }
+  }),
+  cancel: requestId => safeSendMessage({ type: 'club-cancel', payload: { requestId } }),
+  notify: showToast
+};
+const pageTranslation = createPageTranslation(translationTransport);
+const reading = createReadingTranslation(translationTransport);
+const stars = createParagraphStars(reading.translate);
 let ytRtObserver = null;
 let ytRtRouteKey = '';
 let ytRtDebounceTimer = 0;
@@ -115,46 +82,30 @@ let ytRtLayoutBurstTimers = [];
 let ytRtLayoutEventsBound = false;
 let ytRtWatchLayoutObserver = null;
 let ytRtWatchLayoutObservedEl = null;
-let ytRtQueuedText = '';
-let ytRtQueuedVideoTime = -1;
-let ytRtRequestInFlight = false;
 let ytRtEnabled = true;
 let ytRtLastCaption = '';
 let ytRtItems = [];
+// The live panel mounts the latest 200 rows. Keep earlier completed lines
+// in memory for this video's download, including their eventual translations.
+const liveArchive = [];
+let subtitleDownload;
 let ytRtStatusText = '等待字幕...';
 let ytRtActiveItemId = '';
 let ytRtActiveIndex = -1;
 let ytRtPlaybackTimer = 0;
 let ytRtTranscriptLoadedVideoKey = '';
 let ytRtTranscriptLoadingVideoKey = '';
-let ytRtFullTranscriptTriedVideoKey = '';
 let ytRtHasFullTimeline = false;
-let ytRtInitialActiveSkipRemaining = 0;
-let ytRtBackfillInFlight = false;
-let ytRtBackfillTimer = 0;
-let ytRtBackfillCursor = 0;
-let ytRtBackfillBatchTokens = YT_RT_BACKFILL_TIMESLICE_REFILL_BATCHES;
-let ytRtBackfillTokenRefillAt = Date.now();
-let ytRtImmediateLaneInFlight = false;
-let ytRtPrefetchLaneInFlight = false;
-let ytRtPrefetchTimer = 0;
+let stopTranscript;
+let captionMode = '';
 let ytRtCanTranslate = null;
-let ytRtAutoCcTriedVideoKey = '';
+let ytRtRequestedVideoKey = '';
 let ytRtLoadingPromise = null;
-let ytRtNextLoadAt = 0;
 let ytRtAdDetectionStartedAt = 0;
 let ytRtLastPlaybackSeconds = -1;
 let ytRtLastVideoPausedState = null;
 const ytRtPlayerResponseCache = new Map();
-const ytRtTranslationCache = new Map();
-const ytRtTimelineTranslationCache = new Map();
-const ytRtTranslationStateByItem = new Map();
 const ytRtCaptionTrackCache = new Map();
-const ytRtTranslationInflight = new Map();
-const ytRtImmediateInflightByItem = new Map();
-const ytRtFixedChunkInflight = new Map();
-const ytRtFixedChunkLastRequestAt = new Map();
-const ytRtBackfillFailedAt = new Map();
 const ytRtFullTranscriptInflightByVideo = new Map();
 const ytCaptionTrackWaiters = [];
 const ytCaptionBridgeFetchWaiters = new Map();
@@ -168,18 +119,171 @@ const ytRtSubtitleBlockedUntilByVideo = new Map();
 const ytRtNextFullTranscriptTryAtByVideo = new Map();
 let ytRtOverlayPos = null;
 let ytRtOverlayDragBound = false;
-let ytRtOverlayPendingItemId = '';
-let ytRtHasDispatchedActiveOnce = false;
-const ytRtSkipReasonLogAt = new Map();
 const ytRtFullTranscriptKickoffByVideo = new Map();
-let ytRtActiveWatchdogTimer = 0;
-let ytRtActiveWatchdogKey = '';
-let ytRtMetrics = buildEmptyRealtimeMetrics();
 
 let meaningRequestId = 0;
 let translationRequestId = 0;
 let dictRequestId = 0;
 let parseRequestId = 0;
+
+let playbackRevision = 0;
+let liveTimer = 0;
+let liveReleaseTimer = 0;
+const liveReader = createCaptionReader({ live: true });
+let liveSequence = 0;
+let translationNotice = '';
+let lastSync = 0;
+let lastRate = 0;
+let observedVideo;
+let readyPromise;
+const cueTranslations = new Map();
+
+function cueCacheKey(video, item) {
+  return JSON.stringify([video, item.videoTimeSeconds, item.source]);
+}
+
+function reportSubtitleError(message) {
+  if (message === translationNotice) return;
+  translationNotice = message;
+  const status = document.querySelector('#' + YT_RT_PANEL_ID + ' [data-yt-status]');
+  if (status && status.textContent !== message) status.textContent = message;
+  if (ytRtActiveIndex >= 0 && ytRtEnabled) renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex]);
+}
+
+const translations = createSubtitleQueue({
+  async send(requestId, batch) {
+    const response = await safeSendMessageAsync({ type: 'club-subtitles', payload: { requestId, batch } });
+    if (!response?.success) throw Object.assign(new Error(response?.message || '字幕翻译失败'), {
+      status: response?.status, retryMs: response?.retryMs
+    });
+    return response.items;
+  },
+  cancel(requestId) {
+    safeSendMessage({ type: 'club-cancel', payload: { requestId } });
+  },
+  changed(item) {
+    if (!ytRtEnabled || ytRtTranscriptLoadedVideoKey !== getCurrentYouTubeVideoKey()) return;
+    if (ytRtHasFullTimeline && item.translation) {
+      cueTranslations.set(cueCacheKey(ytRtTranscriptLoadedVideoKey, item), item.translation);
+      if (cueTranslations.size > 1500) cueTranslations.delete(cueTranslations.keys().next().value);
+    }
+    updateRealtimeItemTranslation(item.id, item.translation || item.error);
+    subtitleDownload?.refresh();
+    if (ytRtItems[ytRtActiveIndex] === item) {
+      renderRealtimeSubtitleOverlay(item);
+      if (!ytRtHasFullTimeline) holdLiveSentence(item);
+    }
+  },
+  report: reportSubtitleError
+});
+
+function resetTranslations() {
+  stopTranscript?.();
+  stopTranscript = null;
+  subtitleDownload?.close();
+  playbackRevision++;
+  translations.reset();
+  resetLiveCaptions();
+  lastSync = 0;
+  ytRtCanTranslate = null;
+  readyPromise = null;
+  ytRtLoadingPromise = null;
+  ytRtFullTranscriptInflightByVideo.clear();
+  ytRtFullTranscriptKickoffByVideo.clear();
+  ytRtNextFullTranscriptTryAtByVideo.clear();
+}
+
+async function ensureRealtimeTranslationCapability() {
+  if (ytRtCanTranslate !== null) return ytRtCanTranslate;
+  if (readyPromise) return readyPromise;
+  const revision = playbackRevision;
+  readyPromise = safeSendMessageAsync({ type: 'club-ready' }).then(res => {
+    if (revision !== playbackRevision) return false;
+    ytRtCanTranslate = !!res?.ready;
+    if (!ytRtCanTranslate) reportSubtitleError('请在插件设置中登录 Book Club 或配置个人 Key');
+    return ytRtCanTranslate;
+  }).finally(() => { if (revision === playbackRevision) readyPromise = null; });
+  return readyPromise;
+}
+
+function queueWindow(index, seek = false) {
+  const video = getCurrentVideoElement();
+  if (!video || !ytRtEnabled || !ytRtCanTranslate || ytRtTranscriptLoadedVideoKey !== getCurrentYouTubeVideoKey()) return;
+  translations.update({
+    items: ytRtItems, index, seconds: video.currentTime, rate: video.playbackRate,
+    paused: video.paused, live: !ytRtHasFullTimeline, seek
+  });
+}
+
+function syncRealtimeActiveItemByPlayback(shouldScroll = true, forceSeek = false) {
+  if (!ytRtEnabled || !ytRtItems.length || !ytRtHasFullTimeline) return;
+  const video = getCurrentVideoElement();
+  if (!video || ytRtTranscriptLoadedVideoKey !== getCurrentYouTubeVideoKey()) return;
+  if (video.seeking && !forceSeek) return;
+  if (document.querySelector('.html5-video-player.ad-showing')) {
+    if (ytRtActiveIndex >= 0) setPlaybackIndex(-1, false);
+    return;
+  }
+  const seconds = video.currentTime;
+  const jump = forceSeek || (ytRtLastPlaybackSeconds >= 0 && Math.abs(seconds - ytRtLastPlaybackSeconds) > 2);
+  ytRtLastPlaybackSeconds = seconds;
+  const index = cueAt(ytRtItems, seconds);
+  const changed = index !== ytRtActiveIndex;
+  if (changed) setPlaybackIndex(index, shouldScroll);
+  const now = performance.now();
+  if (jump || changed || lastRate !== video.playbackRate || ytRtLastVideoPausedState !== video.paused || now - lastSync > 500) {
+    lastRate = video.playbackRate;
+    ytRtLastVideoPausedState = video.paused;
+    lastSync = now;
+    // During silent gaps warm the next cue, without showing it prematurely.
+    const next = index >= 0 ? index : ytRtItems.findIndex(item => item.videoTimeSeconds > seconds);
+    queueWindow(next, jump);
+  }
+}
+
+function setPlaybackIndex(index, scroll) {
+  ytRtActiveIndex = index;
+  const item = ytRtItems[index];
+  ytRtActiveItemId = item?.id || '';
+  syncNativeCaptionVisibility();
+  renderRealtimeSubtitleOverlay(item);
+  if (item && !document.querySelector('#' + YT_RT_PANEL_ID + ' [data-yt-rt-item-id="' + CSS.escape(item.id) + '"]')) {
+    renderRealtimeSubtitleList();
+  }
+  updateRealtimeActiveRow(scroll);
+}
+
+function onPlaybackSeek() {
+  if (!ytRtEnabled) return;
+  if (!ytRtHasFullTimeline) {
+    translations.reset();
+    resetLiveCaptions();
+    setPlaybackIndex(-1, false);
+    scheduleRealtimeSubtitleCapture();
+  } else {
+    syncRealtimeActiveItemByPlayback(true, true);
+  }
+}
+
+function startRealtimePlaybackSync() {
+  if (ytRtPlaybackTimer) return;
+  const tick = () => {
+    if (!ytRtEnabled) return;
+    if (ytRtRouteKey !== getCurrentYouTubeVideoKey()) {
+      maybeSetupRealtimeSubtitleObserver();
+      return;
+    }
+    const video = getCurrentVideoElement();
+    if (observedVideo !== video) {
+      observedVideo?.removeEventListener('seeked', onPlaybackSeek);
+      observedVideo = video;
+      video?.addEventListener('seeked', onPlaybackSeek);
+    }
+    syncRealtimeActiveItemByPlayback(true);
+  };
+  ytRtPlaybackTimer = window.setInterval(tick, 90);
+  tick();
+}
 
 ytRtEnabled = loadRealtimeEnabledPreference();
 loadExtensionPrefs().catch(() => {});
@@ -200,20 +304,6 @@ function getFlagBool(key, defaultValue) {
   return Boolean(defaultValue);
 }
 
-function getFlagNumber(key, defaultValue, { min = 0, max = 999 } = {}) {
-  const raw = String(getFlagRawValue(key) ?? '').trim();
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) return Number(defaultValue);
-  return Math.min(max, Math.max(min, Math.round(parsed)));
-}
-
-function getRealtimeColdStartSkipCount() {
-  return getFlagNumber(YT_RT_FLAG_COLD_START_SKIP_COUNT_KEY, YT_RT_INITIAL_ACTIVE_SKIP_COUNT, {
-    min: 0,
-    max: 10
-  });
-}
-
 function loadRealtimeEnabledPreference() {
   try {
     const raw = localStorage.getItem(YT_RT_ENABLED_STORAGE_KEY);
@@ -229,353 +319,34 @@ function persistRealtimeEnabledPreference(enabled) {
   } catch (_) {}
 }
 
-async function loadExtensionPrefs() {
-  try {
-    const stored = await chrome.storage.local.get(EXTENSION_PREFS_STORAGE_KEY);
-    const prefs = stored?.[EXTENSION_PREFS_STORAGE_KEY];
-    selectionMeaningEnabled = prefs?.selectionMeaningEnabled !== false;
-  } catch (_) {
-    selectionMeaningEnabled = true;
-  }
-  return {
-    selectionMeaningEnabled
-  };
+function syncStars() {
+  stars.setEnabled(paragraphStarsEnabled && !pageTranslation.state().pageTranslated);
 }
 
-async function saveExtensionPrefs(partialPrefs = {}) {
-  const current = await loadExtensionPrefs();
-  const next = {
-    ...current,
-    ...partialPrefs
-  };
-  selectionMeaningEnabled = next.selectionMeaningEnabled !== false;
-  await chrome.storage.local.set({
-    [EXTENSION_PREFS_STORAGE_KEY]: next
-  });
-  return next;
+async function loadExtensionPrefs(payload) {
+  const prefs = await safeSendMessageAsync({ type: 'club-prefs', payload });
+  if (!prefs?.success) throw new Error('读取划译设置失败');
+  applyReadingPrefs(prefs);
+  return { selectionMeaningEnabled, paragraphStarsEnabled };
 }
 
-function isFastLaneVariableBatchEnabled() {
-  return getFlagBool(YT_RT_FLAG_FAST_LANE_VARIABLE_BATCH_KEY, true);
+function applyReadingPrefs(prefs) {
+  selectionMeaningEnabled = prefs.selectionMeaningEnabled !== false;
+  paragraphStarsEnabled = prefs.paragraphStarsEnabled !== false;
+  syncStars();
 }
 
-function isBackfillTimesliceEnabled() {
-  return getFlagBool(YT_RT_FLAG_BACKFILL_TIMESLICE_KEY, true);
+function clearReading() {
+  removeMeaningPanel();
+  stars.setEnabled(false);
+  reading.clear();
 }
 
-function isDebugReasonCodeEnabled() {
-  return getFlagBool(YT_RT_FLAG_DEBUG_REASON_CODE_KEY, false);
-}
+window.addEventListener('pagehide', clearReading);
+window.addEventListener('pageshow', event => { if (event.persisted) syncStars(); });
 
 function isRightPanelShowTranslationEnabled() {
   return getFlagBool(YT_RT_FLAG_RIGHT_PANEL_SHOW_TRANSLATION_KEY, true);
-}
-
-function buildReasonEntryKey(entry) {
-  const id = String(entry?.id || '').trim();
-  if (id) return id;
-  const index = Number(entry?.index);
-  if (Number.isInteger(index)) return `idx:${index}`;
-  const source = String(entry?.source || '')
-    .trim()
-    .slice(0, 48);
-  return source ? `src:${source}` : 'unknown';
-}
-
-function reportTranslateSkip(entry, reasonCode, lane = 'unknown', meta = {}) {
-  bumpRealtimeSkipMetric(reasonCode);
-  if (!isDebugReasonCodeEnabled()) return;
-  const reason = String(reasonCode || '').trim();
-  if (!reason) return;
-  const videoId = String(ytRtTranscriptLoadedVideoKey || getCurrentYouTubeVideoKey() || '').trim();
-  const entryKey = buildReasonEntryKey(entry);
-  const dedupeKey = `${videoId}|${lane}|${entryKey}|${reason}`;
-  const now = Date.now();
-  const lastAt = Number(ytRtSkipReasonLogAt.get(dedupeKey) || 0);
-  if (lastAt > 0 && now - lastAt < YT_RT_REASON_LOG_DEDUP_MS) return;
-  ytRtSkipReasonLogAt.set(dedupeKey, now);
-  if (ytRtSkipReasonLogAt.size > YT_RT_REASON_LOG_MAX) {
-    const firstKey = ytRtSkipReasonLogAt.keys().next().value;
-    if (firstKey) ytRtSkipReasonLogAt.delete(firstKey);
-  }
-  console.debug('[yt-rt][skip]', {
-    reasonCode: reason,
-    lane,
-    videoId,
-    entryKey,
-    timestamp: new Date(now).toISOString(),
-    currentTime: Number(getCurrentVideoTimeSeconds() || 0).toFixed(3),
-    meta: meta && typeof meta === 'object' ? meta : {}
-  });
-}
-
-function reportTranslateSkipBatch(entries, reasonCode, lane = 'unknown', meta = {}) {
-  if (!Array.isArray(entries) || !entries.length) return;
-  entries.forEach((entry) => reportTranslateSkip(entry, reasonCode, lane, meta));
-}
-
-function reportTranslateDispatch(lane, sources, meta = {}) {
-  if (!isDebugReasonCodeEnabled()) return;
-  const payload = Array.isArray(sources) ? sources.map((item) => String(item || '').trim()).filter(Boolean) : [];
-  if (!payload.length) return;
-  console.debug('[yt-rt][dispatch]', {
-    lane,
-    videoId: String(ytRtTranscriptLoadedVideoKey || getCurrentYouTubeVideoKey() || '').trim(),
-    count: payload.length,
-    preview: payload.slice(0, 2),
-    timestamp: new Date().toISOString(),
-    currentTime: Number(getCurrentVideoTimeSeconds() || 0).toFixed(3),
-    meta: meta && typeof meta === 'object' ? meta : {}
-  });
-}
-
-function buildEmptyRealtimeMetrics() {
-  return {
-    activeLatencyMs: 0,
-    activeResolveMs: 0,
-    activeHitLane: '',
-    prefetchBufferSeconds: 0,
-    inflight: {
-      immediate: 0,
-      prefetch: 0,
-      backfill: 0
-    },
-    skipCounts: Object.create(null),
-    updatedAt: 0
-  };
-}
-
-function bumpRealtimeSkipMetric(reasonCode) {
-  const key = String(reasonCode || 'unknown').trim() || 'unknown';
-  ytRtMetrics.skipCounts[key] = Number(ytRtMetrics.skipCounts[key] || 0) + 1;
-  ytRtMetrics.updatedAt = Date.now();
-}
-
-function updateRealtimeInflightMetrics() {
-  ytRtMetrics.inflight = {
-    immediate: ytRtImmediateLaneInFlight ? 1 : 0,
-    prefetch: ytRtPrefetchLaneInFlight ? 1 : 0,
-    backfill: ytRtBackfillInFlight ? 1 : 0
-  };
-  ytRtMetrics.updatedAt = Date.now();
-  try {
-    window.__YT_RT_DEBUG__ = {
-      ...ytRtMetrics,
-      activeItemId: ytRtActiveItemId,
-      activeIndex: ytRtActiveIndex,
-      transcriptVideoKey: ytRtTranscriptLoadedVideoKey
-    };
-  } catch (_) {}
-}
-
-function buildTimelineTranslationKey(videoKey, item) {
-  if (!videoKey || !item) return '';
-  const itemId = String(item.id || '').trim();
-  const source = String(item.source || '').trim();
-  const start = Number(item.videoTimeSeconds || 0).toFixed(3);
-  if (!itemId || !source) return '';
-  return `${videoKey}|${itemId}|${start}|${source}`;
-}
-
-function getTimelineTranslationState(itemId) {
-  if (!itemId) return null;
-  return ytRtTranslationStateByItem.get(itemId) || null;
-}
-
-function setTimelineTranslationState(itemId, partialState = {}) {
-  if (!itemId) return null;
-  const prev = ytRtTranslationStateByItem.get(itemId) || {
-    status: 'idle',
-    translation: '',
-    lane: '',
-    updatedAt: 0,
-    requestedAt: 0,
-    resolvedAt: 0,
-    failedAt: 0
-  };
-  const next = {
-    ...prev,
-    ...partialState,
-    updatedAt: Date.now()
-  };
-  ytRtTranslationStateByItem.set(itemId, next);
-  return next;
-}
-
-function clearTimelineTranslationState() {
-  ytRtTranslationStateByItem.clear();
-}
-
-function deleteTimelineTranslationState(itemId) {
-  if (!itemId) return;
-  ytRtTranslationStateByItem.delete(itemId);
-}
-
-function applyTimelineTranslationToItem(videoKey, item, translation, lane = '') {
-  if (!item) return false;
-  const cleanTranslation = String(translation || '').trim();
-  if (!cleanTranslation) return false;
-  const source = String(item.source || '').trim();
-  const cacheKey = buildTimelineTranslationKey(videoKey, item);
-  if (cacheKey) {
-    ytRtTimelineTranslationCache.set(cacheKey, cleanTranslation);
-    if (ytRtTimelineTranslationCache.size > 4000) {
-      const firstKey = ytRtTimelineTranslationCache.keys().next().value;
-      if (firstKey) ytRtTimelineTranslationCache.delete(firstKey);
-    }
-  }
-  if (source) {
-    ytRtTranslationCache.set(source, cleanTranslation);
-    if (ytRtTranslationCache.size > 1200) {
-      const firstKey = ytRtTranslationCache.keys().next().value;
-      if (firstKey) ytRtTranslationCache.delete(firstKey);
-    }
-  }
-  item.translation = cleanTranslation;
-  setTimelineTranslationState(item.id, {
-    status: 'translated',
-    translation: cleanTranslation,
-    lane,
-    resolvedAt: Date.now(),
-    failedAt: 0
-  });
-  ytRtBackfillFailedAt.delete(item.id);
-  updateRealtimeItemTranslation(item.id, cleanTranslation);
-  if (item.id === ytRtActiveItemId) {
-    ytRtOverlayPendingItemId = '';
-    renderRealtimeSubtitleOverlay(item);
-  }
-  return true;
-}
-
-function hydrateTimelineItemTranslation(videoKey, item) {
-  if (!item) return false;
-  const timelineKey = buildTimelineTranslationKey(videoKey, item);
-  const source = String(item.source || '').trim();
-  const translated =
-    (timelineKey && ytRtTimelineTranslationCache.get(timelineKey)) ||
-    (source ? ytRtTranslationCache.get(source) : '');
-  if (!translated) {
-    setTimelineTranslationState(item.id, {
-      status: 'idle',
-      translation: '',
-      lane: '',
-      failedAt: Number(ytRtBackfillFailedAt.get(item.id) || 0)
-    });
-    return false;
-  }
-  item.translation = translated;
-  setTimelineTranslationState(item.id, {
-    status: 'translated',
-    translation: translated,
-    lane: 'cache',
-    resolvedAt: Date.now(),
-    failedAt: 0
-  });
-  return true;
-}
-
-function getLaneFailureCooldownMs(lane) {
-  const normalized = String(lane || '').trim();
-  if (normalized === 'immediate') return YT_RT_IMMEDIATE_RETRY_COOLDOWN_MS;
-  if (normalized === 'prefetch') return YT_RT_PREFETCH_RETRY_COOLDOWN_MS;
-  return YT_RT_BACKFILL_RETRY_LONG_COOLDOWN_MS;
-}
-
-function canRetryTimelineItem(item, lane, { ignoreCooldown = false } = {}) {
-  if (!item?.id) return false;
-  if (ignoreCooldown) return true;
-  const state = getTimelineTranslationState(item.id);
-  const failedAt = Number(state?.failedAt || ytRtBackfillFailedAt.get(item.id) || 0);
-  if (!failedAt) return true;
-  return Date.now() - failedAt >= getLaneFailureCooldownMs(lane);
-}
-
-function markTimelineItemFailed(item, lane) {
-  if (!item?.id) return;
-  const failedAt = Date.now();
-  ytRtBackfillFailedAt.set(item.id, failedAt);
-  setTimelineTranslationState(item.id, {
-    status: 'failed',
-    lane,
-    failedAt
-  });
-}
-
-function consumeCachedTranslation(videoKey, item, lane) {
-  if (!item) return false;
-  const state = getTimelineTranslationState(item.id);
-  if (String(state?.translation || '').trim()) {
-    item.translation = String(state.translation || '').trim();
-    updateRealtimeItemTranslation(item.id, item.translation);
-    if (item.id === ytRtActiveItemId) {
-      ytRtOverlayPendingItemId = '';
-      renderRealtimeSubtitleOverlay(item);
-    }
-    return true;
-  }
-  const hydrated = hydrateTimelineItemTranslation(videoKey, item);
-  if (hydrated) {
-    updateRealtimeItemTranslation(item.id, item.translation);
-    if (item.id === ytRtActiveItemId) {
-      ytRtOverlayPendingItemId = '';
-      renderRealtimeSubtitleOverlay(item);
-    }
-    return true;
-  }
-  if (!state) {
-    setTimelineTranslationState(item.id, {
-      status: 'idle',
-      lane,
-      translation: ''
-    });
-  }
-  return false;
-}
-
-function getTranslatedBufferSeconds(centerIndex) {
-  if (!Number.isInteger(centerIndex) || centerIndex < 0 || centerIndex >= ytRtItems.length) return 0;
-  const center = ytRtItems[centerIndex];
-  if (!center) return 0;
-  let lastEnd = Number(center.endTimeSeconds || center.videoTimeSeconds || 0);
-  for (let index = centerIndex; index < ytRtItems.length; index += 1) {
-    const item = ytRtItems[index];
-    if (!item) break;
-    if (!String(item.translation || '').trim()) break;
-    lastEnd = Number(item.endTimeSeconds || item.videoTimeSeconds || lastEnd);
-    if (lastEnd - Number(center.videoTimeSeconds || 0) >= YT_RT_PREFETCH_BUFFER_AHEAD_SECONDS) {
-      break;
-    }
-  }
-  return Math.max(0, lastEnd - Number(center.videoTimeSeconds || 0));
-}
-
-function resetBackfillTimesliceBudget() {
-  ytRtBackfillBatchTokens = Math.max(1, Number(YT_RT_BACKFILL_TIMESLICE_REFILL_BATCHES) || 1);
-  ytRtBackfillTokenRefillAt = Date.now();
-}
-
-function refillBackfillTimesliceBudget() {
-  if (!isBackfillTimesliceEnabled()) return;
-  const intervalMs = Math.max(200, Number(YT_RT_BACKFILL_TIMESLICE_INTERVAL_MS) || 1000);
-  const refillBatches = Math.max(1, Number(YT_RT_BACKFILL_TIMESLICE_REFILL_BATCHES) || 1);
-  const maxBatches = Math.max(refillBatches, Number(YT_RT_BACKFILL_TIMESLICE_MAX_BATCHES) || 2);
-  const now = Date.now();
-  const elapsed = now - Number(ytRtBackfillTokenRefillAt || now);
-  if (elapsed < intervalMs) return;
-  const steps = Math.floor(elapsed / intervalMs);
-  ytRtBackfillBatchTokens = Math.min(maxBatches, ytRtBackfillBatchTokens + steps * refillBatches);
-  ytRtBackfillTokenRefillAt = now;
-}
-
-function consumeBackfillTimesliceBatches(maxWanted = 1) {
-  if (!isBackfillTimesliceEnabled()) return Math.max(1, Number(maxWanted) || 1);
-  refillBackfillTimesliceBudget();
-  const want = Math.max(1, Number(maxWanted) || 1);
-  const granted = Math.min(want, Math.max(0, Number(ytRtBackfillBatchTokens) || 0));
-  if (granted <= 0) return 0;
-  ytRtBackfillBatchTokens -= granted;
-  return granted;
 }
 
 function getTtsAccentLabel() {
@@ -632,6 +403,32 @@ function speakText(text, triggerBtn, options = {}) {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === 'club-reading-prefs') {
+    applyReadingPrefs(msg.prefs);
+    return;
+  }
+  if (msg?.type === 'club-account-changed') {
+    cueTranslations.clear();
+    pageLookups.clear();
+    clearReading();
+    pageTranslation.stop();
+    syncStars();
+    if (isYouTubeRuntimePage()) {
+      resetTranslations();
+      liveArchive.length = 0;
+      if (ytRtHasFullTimeline) {
+        ytRtItems.forEach(item => { item.translation = item.error = ''; });
+      } else {
+        // Don't send the previous account's live history for translation.
+        ytRtItems = [];
+        setPlaybackIndex(-1, false);
+      }
+      renderRealtimeSubtitleList();
+      renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex]);
+      if (ytRtEnabled) loadRealtimeTranscript(false).then(() => queueWindow(ytRtActiveIndex)).catch(() => {});
+    }
+    return;
+  }
   if (msg?.type === 'trigger-capture') {
     if (!document.hasFocus() && !msg.selectionText) return;
     startCapture(msg.selectionText);
@@ -659,8 +456,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({
           success: true,
           prefs,
-          pageTranslated: pageTranslationModeEnabled,
-          pageTranslationInFlight
+          ...pageTranslation.state()
         })
       )
       .catch((err) => sendResponse({ success: false, message: normalizeExtensionError(err) }));
@@ -668,24 +464,32 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg?.type === 'extension-set-prefs') {
-    Promise.resolve(saveExtensionPrefs(msg.payload || {}))
+    Promise.resolve(loadExtensionPrefs(msg.payload || {}))
       .then((prefs) => sendResponse({ success: true, prefs }))
       .catch((err) => sendResponse({ success: false, message: normalizeExtensionError(err) }));
     return true;
   }
 
-  if (msg?.type === 'extension-translate-page') {
-    Promise.resolve(translateCurrentPage())
-      .then((result) => sendResponse({ success: true, ...result }))
-      .catch((err) => sendResponse({ success: false, message: normalizeExtensionError(err) }));
-    return true;
-  }
-
-  if (msg?.type === 'extension-restore-page') {
-    Promise.resolve(restoreTranslatedPage())
-      .then((result) => sendResponse({ success: true, ...result }))
-      .catch((err) => sendResponse({ success: false, message: normalizeExtensionError(err) }));
-    return true;
+  const pageActions = {
+    'extension-translate-page': () => {
+      stars.setEnabled(false);
+      try { return pageTranslation.start(); }
+      finally { syncStars(); }
+    },
+    'extension-restore-page': () => {
+      const state = pageTranslation.stop();
+      syncStars();
+      return state;
+    },
+    'extension-retry-page': pageTranslation.retry,
+    'extension-page-progress': pageTranslation.state
+  };
+  if (Object.hasOwn(pageActions, msg?.type)) {
+    try {
+      sendResponse({ success: true, ...pageActions[msg.type]() });
+    } catch (error) {
+      sendResponse({ success: false, message: normalizeExtensionError(error) });
+    }
   }
 });
 
@@ -725,38 +529,42 @@ async function startMeaningCapture(prefilledSelection) {
     return;
   }
 
-  const isSentenceSelection = hasSpaces && isSentenceFragmentSelection(selected);
-  const sentence = isSentenceSelection ? selected : extractSentence(selected);
-  const word = hasSpaces ? selected : await normalizeSelection(selected);
+  const expression = hasSpaces && canLookupExpression(selected);
+  const isSentenceSelection = hasSpaces && !expression;
+  const word = selected;
+  const { sentence, targetStart } = isSentenceSelection ? { sentence: word } : extractContext(word);
   const rect = getSelectionRect(window.getSelection());
   openMeaningPanel(
     {
       word,
       sentence,
-      parseAllowed: isSentenceSelection,
+      targetStart, expression, parseAllowed: true,
       sourceUrl: location.href,
       sourceTitle: document.title
     },
     rect,
     {
-      skipMeaning: isSentenceSelection || selected.length > MEANING_MAX_LEN,
+      skipMeaning: isSentenceSelection,
+      autoTranslate: isSentenceSelection,
       hideSendToAnki: hasSpaces,
       hideVocab: hasSpaces,
       hidePhrase: hasSpaces,
       hideTtsWord: hasSpaces,
       hideTtsSentence: !hasSpaces,
       showDictionaryResult: !hasSpaces,
-      meaningPlaceholder: isSentenceSelection ? '' : '正在查询 DeepSeek...'
+      meaningPlaceholder: isSentenceSelection ? '' : '正在查询句中义…'
     }
   );
 }
 
 function initAutoPopupOnSelection() {
-  const trigger = (event) => {
-    if (isEventInsideExtensionUi(event)) return;
-    window.setTimeout(() => {
-      maybeAutoPopupMeaning();
-    }, 0);
+  let timer;
+  const trigger = event => {
+    if (!event.isTrusted || isEventInsideExtensionUi(event)) return;
+    if (event.type === 'mouseup' && event.button !== 0) return;
+    if (event.type === 'keyup' && event.key !== 'Shift' && !event.shiftKey) return;
+    clearTimeout(timer);
+    timer = setTimeout(maybeAutoPopupMeaning, event.type === 'keyup' ? 120 : 0);
   };
   document.addEventListener('mouseup', trigger);
   document.addEventListener('keyup', trigger);
@@ -770,7 +578,8 @@ function isEventInsideExtensionUi(event) {
     `#${MEANING_PANEL_ID}`,
     `#${YT_RT_PANEL_ID}`,
     `#${YT_RT_OVERLAY_ID}`,
-    `#${YT_RT_REOPEN_BTN_ID}`
+    `#${YT_RT_REOPEN_BTN_ID}`,
+    pageUI
   ].join(',');
   return Boolean(target.closest(selector));
 }
@@ -781,11 +590,24 @@ function maybeAutoPopupMeaning() {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed) return;
   if (selection.rangeCount < 1) return;
-  if (isSelectionInEditableArea(selection)) return;
-  if (isSelectionInsideExtensionPanel(selection)) return;
+  const range = selection.getRangeAt(0);
+  const element = node => node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  const start = element(range.startContainer);
+  const end = element(range.endContainer);
+  if (!start || !end || start.closest(exclude) || end.closest(exclude) ||
+      start.isContentEditable || end.isContentEditable) return;
 
   const selected = selection.toString().replace(/\s+/g, ' ').trim();
-  if (!isAutoPopupWordSelection(selected)) return;
+  if (!selected || selected.length > 2000) return;
+  if (start !== end || range.commonAncestorContainer.nodeType !== Node.TEXT_NODE) {
+    const fragment = range.cloneContents();
+    fragment.querySelectorAll('.bc-paragraph-star').forEach(node => node.remove());
+    if (fragment.querySelector(exclude)) return;
+  }
+  const line = canLookupExpression(selected) && start.closest('p,li,blockquote,div,dd,figcaption,[role="paragraph"]');
+  const wholeLine = line && line.contains(end) && line.innerText?.replace(/\s+/g, ' ').trim() === selected;
+  const kind = selectionKind(selected, wholeLine);
+  if (!kind) return;
 
   const now = Date.now();
   if (selected === lastAutoPopupSelection && now - lastAutoPopupAt < AUTO_POPUP_COOLDOWN_MS) {
@@ -793,30 +615,8 @@ function maybeAutoPopupMeaning() {
   }
   lastAutoPopupSelection = selected;
   lastAutoPopupAt = now;
-  startMeaningCapture(selected);
-}
-
-function isAutoPopupWordSelection(selected) {
-  if (!selected) return false;
-  if (selected.length > MEANING_MAX_LEN) return false;
-  return /^[A-Za-z][A-Za-z'-]*$/.test(selected);
-}
-
-function isSelectionInEditableArea(selection) {
-  const node = selection.anchorNode;
-  const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
-  if (!element) return false;
-  const editable = element.closest?.(
-    'input,textarea,[contenteditable]:not([contenteditable=\"false\"])'
-  );
-  return Boolean(editable);
-}
-
-function isSelectionInsideExtensionPanel(selection) {
-  const node = selection.anchorNode;
-  const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
-  if (!element) return false;
-  return Boolean(element.closest?.(`#${PANEL_ID},#${MEANING_PANEL_ID}`));
+  if (kind === 'sentence') startSentenceTranslation(selected);
+  else startMeaningCapture(selected);
 }
 
 function startSentenceTranslation(prefilledSelection) {
@@ -826,7 +626,7 @@ function startSentenceTranslation(prefilledSelection) {
     return;
   }
 
-  const sentence = extractSentence(selected);
+  const sentence = /\s/.test(selected) ? selected : extractSentence(selected);
   const rect = getSelectionRect(window.getSelection());
   openMeaningPanel(
     {
@@ -895,12 +695,10 @@ async function startEcdictLookup(prefilledSelection, anchorRect = null, options 
     return;
   }
 
-  const sentence = extractSentence(selected);
   const rect = anchorRect || getSelectionRect(window.getSelection());
-  const normalizedWord = await normalizeSelection(selected);
+  const context = options.item ? selectionContext(options.item.source, selected, options.offset) : extractContext(selected);
   const data = {
-    word: normalizedWord,
-    sentence,
+    word: selected, ...context, parseAllowed: true,
     sourceUrl: location.href,
     sourceTitle: document.title,
     skipTranslation: false,
@@ -910,17 +708,8 @@ async function startEcdictLookup(prefilledSelection, anchorRect = null, options 
     data,
     rect,
     {
-      skipMeaning: false,
-      hideSendToAnki: false,
-      hideVocab: false,
-      hidePhrase: false,
-      hideTranslation: false,
-      hideTtsWord: false,
-      hideTtsSentence: true,
-      title: 'DeepSeek 释义',
-      meaningPlaceholder: '正在查询 DeepSeek...',
       showDictionaryResult: true,
-      preferLeft: Boolean(options?.preferLeft)
+      anchorElement: options.anchorElement
     }
   );
 }
@@ -951,6 +740,18 @@ async function normalizeSelection(selected) {
 }
 
 function extractSentence(selected) {
+  return extractContext(selected).sentence;
+}
+
+function sourceText(fragment) {
+  if (!fragment?.querySelector?.(pageUI)) return fragment?.textContent;
+  const source = fragment.cloneNode(true);
+  source.querySelectorAll(pageUI).forEach(node => node.remove());
+  return source.textContent;
+}
+
+function extractContext(selected) {
+  selected = selected.trim().replace(/\s+/g, ' ');
   const selection = window.getSelection();
   const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
   const container = range
@@ -960,10 +761,10 @@ function extractSentence(selected) {
     : null;
 
   const block =
-    container?.closest?.('p,li,article,section,div') ||
+    container?.closest?.('p,li,article,section,div,h1,h2,h3,h4,h5,h6,td,th,dd,dt,blockquote') ||
     container ||
     document.body;
-  const text = (block?.innerText || document.body.innerText || selected).replace(
+  const text = (sourceText(block) || selected).replace(
     /\s+/g,
     ' '
   );
@@ -978,7 +779,7 @@ function extractSentence(selected) {
     occurrences.push(foundAt);
     searchFrom = foundAt + 1;
   }
-  if (!occurrences.length) return selected;
+  if (!occurrences.length) return { sentence: selected, targetStart: 0 };
 
   let idx = occurrences[0];
   if (range) {
@@ -986,7 +787,7 @@ function extractSentence(selected) {
       const prefixRange = document.createRange();
       prefixRange.setStart(block, 0);
       prefixRange.setEnd(range.startContainer, range.startOffset);
-      const anchorText = prefixRange.toString().replace(/\s+/g, ' ');
+      const anchorText = sourceText(prefixRange.cloneContents()).replace(/\s+/g, ' ');
       const anchorIndex = anchorText.length;
       let bestDistance = Number.POSITIVE_INFINITY;
       for (const pos of occurrences) {
@@ -1003,15 +804,7 @@ function extractSentence(selected) {
     }
   }
 
-  const parts = text.split(/(?<=[。？！?!\.])/);
-  let offset = 0;
-  for (const part of parts) {
-    const start = offset;
-    const end = offset + part.length;
-    if (idx >= start && idx <= end) return part.trim() || selected;
-    offset = end;
-  }
-  return selected;
+  return selectionContext(text, selected, idx);
 }
 
 function isSentenceFragmentSelection(selected) {
@@ -1259,26 +1052,10 @@ function setPhraseDetectionState(panel, statusEl, submitBtn, state) {
   }
 }
 
-function openMeaningPanel(data, rect, options = {}) {
-  const {
-    autoTranslate = false,
-    autoParse = false,
-    skipMeaning = false,
-    hideSendToAnki = false,
-    hideTranslation = false,
-    hideParse = false,
-    hideVocab = false,
-    hidePhrase = false,
-    hideTtsWord = false,
-    hideTtsSentence = false,
-    showDictionaryResult = false,
-    title = 'DeepSeek 释义',
-    meaningPlaceholder = '正在查询 DeepSeek...'
-  } = options;
-  removeMeaningPanel();
-
+function createTextLookup(data, options, shouldHideParse) {
+  const { hideSendToAnki, hideTranslation, hideVocab, hidePhrase, hideTtsWord, hideTtsSentence,
+    title = 'Book Club · 句中义', meaningPlaceholder = '正在查询句中义…' } = options;
   const panel = document.createElement('div');
-  panel.id = MEANING_PANEL_ID;
   const sendButtonHtml = hideSendToAnki
     ? ''
     : '<button class="deepseek-action-btn" data-send-anki>发送到 Anki</button>';
@@ -1313,7 +1090,6 @@ function openMeaningPanel(data, rect, options = {}) {
         翻译整句
       </button>
     `;
-  const shouldHideParse = hideParse || !data.parseAllowed;
   const parseButtonHtml = shouldHideParse
     ? ''
     : `
@@ -1324,9 +1100,6 @@ function openMeaningPanel(data, rect, options = {}) {
   const translationResultHtml = hideTranslation
     ? ''
     : '<div class="deepseek-panel__result is-muted" data-translation>点击“翻译整句”</div>';
-  const dictionaryResultHtml = showDictionaryResult
-    ? '<div class="deepseek-panel__result is-muted" data-dictionary>正在查询本地词典...</div>'
-    : '';
   const parseResultHtml = shouldHideParse
     ? ''
     : '<div class="deepseek-panel__result is-muted" data-parse-result></div>';
@@ -1339,8 +1112,8 @@ function openMeaningPanel(data, rect, options = {}) {
     <div class="deepseek-panel__phonetic is-empty" data-phonetic></div>
     <div class="deepseek-panel__sentence">${escapeHtml(data.sentence)}</div>
     <div class="deepseek-panel__result deepseek-panel__result--meaning" data-meaning>${escapeHtml(meaningPlaceholder)}</div>
+    <div class="club-notice" data-notice></div>
     ${translationResultHtml}
-    ${dictionaryResultHtml}
     ${parseResultHtml}
     <div class="deepseek-panel__actions">
       <div class="deepseek-panel__action-row">
@@ -1360,8 +1133,18 @@ function openMeaningPanel(data, rect, options = {}) {
     </div>
   `;
 
+  return panel;
+}
+
+function openMeaningPanel(data, rect, options = {}) {
+  const { autoTranslate, autoParse, skipMeaning, hideTranslation, showDictionaryResult, meaningPlaceholder } = options;
+  const shouldHideParse = options.hideParse || !data.parseAllowed;
+  removeMeaningPanel();
+  const panel = showDictionaryResult ? createWordLookup(data)
+    : autoTranslate ? createSentenceLookup(data.sentence) : createTextLookup(data, options, shouldHideParse);
+  panel.id = MEANING_PANEL_ID;
   panel.addEventListener('click', (e) => {
-    if (e.target.dataset.close !== undefined) {
+    if (e.target.closest('[data-close]')) {
       removeMeaningPanel();
     }
   });
@@ -1374,7 +1157,7 @@ function openMeaningPanel(data, rect, options = {}) {
   panel._outsideClickHandler = handleOutsideClick;
   document.addEventListener('mousedown', handleOutsideClick);
 
-  enablePanelDrag(panel);
+  if (!showDictionaryResult && !autoTranslate) enablePanelDrag(panel);
 
   const sendBtn = panel.querySelector('[data-send-anki]');
   if (sendBtn) {
@@ -1411,11 +1194,17 @@ function openMeaningPanel(data, rect, options = {}) {
       speakText(data.sentence, ttsSentenceBtn, { accent: preferredTtsAccent, rate: 0.95 });
     });
   }
+  panel.querySelector('[data-precise]')?.addEventListener('click', () => requestMeaning(panel, data, true));
+  panel.querySelector('[data-full]')?.addEventListener('click', event => {
+    if (panel._fullEntry) toggleEnglish(panel, event.currentTarget.getAttribute('aria-expanded') !== 'true');
+    else requestEcdictMeaning(panel, data, true);
+  });
   const translateBtn = panel.querySelector('[data-translate]');
   if (translateBtn) {
-    translateBtn.addEventListener('click', () =>
-      requestSentenceTranslation(panel, data, translateBtn)
-    );
+    translateBtn.addEventListener('click', () => {
+      if (autoTranslate) translateSelection(panel, data.sentence, true);
+      else requestSentenceTranslation(panel, data, translateBtn);
+    });
   }
   const parseBtn = panel.querySelector('[data-parse]');
   if (parseBtn) {
@@ -1423,7 +1212,8 @@ function openMeaningPanel(data, rect, options = {}) {
   }
 
   document.body.appendChild(panel);
-  positionMeaningPanel(panel, rect, options);
+  if (showDictionaryResult || autoTranslate) mountLookup(panel, rect, options.anchorElement, removeMeaningPanel);
+  else positionMeaningPanel(panel, rect);
   updatePanelPhonetic(panel, data?.phonetic || '');
   if (skipMeaning) {
     const meaningEl = panel.querySelector('[data-meaning]');
@@ -1434,11 +1224,14 @@ function openMeaningPanel(data, rect, options = {}) {
   } else {
     requestMeaning(panel, data);
   }
-  if (autoTranslate && !hideTranslation) {
-    requestSentenceTranslation(panel, data, translateBtn);
-  }
+  if (autoTranslate && !hideTranslation) translateSelection(panel, data.sentence);
   if (showDictionaryResult) {
     requestEcdictMeaning(panel, data);
+    safeSendMessage({ type: 'club-history', payload: { word: data.word, sentence: data.sentence, title: document.title } },
+      (res, err) => {
+        if (err || !res?.success) showToast('查词历史同步失败');
+        else if (res.recorded && panel.isConnected) pageLookups.recorded(panel, data);
+      });
   }
   if (autoParse && !shouldHideParse) {
     requestSentenceParse(panel, data, parseBtn);
@@ -1446,29 +1239,43 @@ function openMeaningPanel(data, rect, options = {}) {
   return panel;
 }
 
-function requestMeaning(panel, data) {
+async function requestMeaning(panel, data, precise = false) {
   const resultEl = panel.querySelector('[data-meaning]');
+  const button = panel.querySelector('[data-precise]');
+  const notice = panel.querySelector('[data-notice]');
   const requestId = ++meaningRequestId;
-
-  safeSendMessage(
-    {
-      type: 'deepseek-meaning',
-      payload: { word: data.word, sentence: data.sentence }
-    },
-    (res, err) => {
-      if (requestId !== meaningRequestId) return;
-      if (err) {
-        setPanelError(resultEl, normalizeExtensionError(err));
-        return;
-      }
-      if (res?.success) {
-        resultEl.textContent = normalizeMeaningDisplay(res.message);
-        resultEl.classList.remove('is-error');
-      } else {
-        setPanelError(resultEl, res?.message || 'DeepSeek 请求失败');
-      }
+  if (button) button.disabled = true;
+  notice.textContent = precise ? '正在深入判断…' : '';
+  try {
+    // Use an already available dictionary result without delaying a cold AI request.
+    const response = await safeSendMessageAsync({
+      type: 'club-context',
+      payload: { word: data.word, sentence: data.sentence, targetStart: data.targetStart,
+        expression: data.expression, precise, dictionary: panel._ecdictEntry?.translation || '' }
+    });
+    if (!panel.isConnected || requestId !== meaningRequestId) return;
+    if (!response?.success) throw new Error(response?.message || '句中义查询失败');
+    const result = response.result;
+    const meaning = normalizeMeaningDisplay(result?.context_meaning);
+    resultEl.textContent = meaning || '暂未判断出句中义';
+    resultEl.classList.remove('is-error', 'is-muted');
+    notice.textContent = result.needs_review || result.confidence === 'low' ? '句中义仅供参考，可深入判断。' : '';
+    const translated = panel.querySelector('[data-translation]');
+    if (result.sentence_translation && translated) {
+      translated.replaceChildren(...translationParts(result).map(part => {
+        if (!part.highlight) return document.createTextNode(part.text);
+        const mark = document.createElement('mark');
+        mark.textContent = part.text;
+        return mark;
+      }));
+      translated.classList.remove('is-error', 'is-muted');
     }
-  );
+  } catch (error) {
+    if (precise) notice.textContent = error.message;
+    else setPanelError(resultEl, error.message);
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function normalizeMeaningDisplay(raw) {
@@ -1504,37 +1311,59 @@ function updatePanelPhonetic(panel, rawPhonetic) {
   phoneticEl.classList.remove('is-empty');
 }
 
-function requestEcdictMeaning(panel, data) {
+async function requestEcdictMeaning(panel, data, full = false) {
   const resultEl = panel.querySelector('[data-dictionary]');
   if (!resultEl) return;
-  resultEl.textContent = '正在查询本地词典...';
-  resultEl.classList.remove('is-error');
-  resultEl.classList.add('is-muted');
+  const button = panel.querySelector('[data-full]');
   const requestId = ++dictRequestId;
-
-  safeSendMessage(
-    {
-      type: 'lookup-ecdict',
-      payload: { word: data.word }
-    },
-    (res, err) => {
-      if (requestId !== dictRequestId) return;
-      if (err) {
-        setPanelError(resultEl, normalizeExtensionError(err));
-        return;
-      }
-      if (res?.success) {
-        panel._ecdictEntry = res.entry || null;
-        updatePanelPhonetic(panel, res?.entry?.phonetic || '');
-        if (res?.meaning) {
-          resultEl.textContent = res.meaning;
-          resultEl.classList.remove('is-error', 'is-muted');
-          return;
-        }
-      }
-      setPanelError(resultEl, res?.message || '未找到本地词典释义');
+  if (button) button.disabled = true;
+  try {
+    const res = await safeSendMessageAsync({ type: 'club-lookup', payload: { word: data.word, full } });
+    if (!panel.isConnected || requestId !== dictRequestId) return;
+    if (!res.success || !res.entry) throw new Error(res.message || '词典暂无释义');
+    const entry = res.entry;
+    panel._ecdictEntry = entry;
+    if (full) panel._fullEntry = entry;
+    updatePanelPhonetic(panel, entry.phonetic || '');
+    const tags = [
+      res.offline && '离线词典', entry.vocabulary_key && entry.vocabulary_key !== data.word && '学习词 ' + entry.vocabulary_key,
+      entry.coca_rank && 'COCA ' + entry.coca_rank, entry.exam_level || entry.tag, entry.is_target_word && '目标词'
+    ].filter(Boolean);
+    renderDictionary(panel, entry, tags, full);
+    resultEl.classList.remove('is-error', 'is-muted');
+  } catch (error) {
+    if (!panel.isConnected || requestId !== dictRequestId) return;
+    if (full) showToast(error.message);
+    else {
+      setPanelError(resultEl, error.message);
+      setPanelError(panel.querySelector('[data-brief]'), error.message);
     }
-  );
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function translateSelection(panel, sentence, refresh = false) {
+  const result = panel.querySelector('[data-translation]');
+  const button = panel.querySelector('[data-translate]');
+  panel._translation?.abort();
+  panel._translation = new AbortController();
+  const { signal } = panel._translation;
+  button.disabled = true;
+  result.classList.remove('is-error');
+  result.textContent = '正在翻译…';
+  try {
+    const value = await reading.translate(sentence, signal, refresh);
+    if (signal.aborted || !panel.isConnected) return;
+    result.textContent = value;
+    button.textContent = '重新翻译';
+  } catch (error) {
+    if (signal.aborted || !panel.isConnected) return;
+    setPanelError(result, normalizeExtensionError(error));
+    button.textContent = '重试';
+  } finally {
+    if (!signal.aborted) button.disabled = false;
+  }
 }
 
 function requestSentenceTranslation(panel, data, triggerBtn) {
@@ -1563,7 +1392,7 @@ function requestSentenceTranslation(panel, data, triggerBtn) {
         resultEl.textContent = res.message;
         resultEl.classList.remove('is-error');
       } else {
-        setPanelError(resultEl, res?.message || 'DeepSeek 请求失败');
+        setPanelError(resultEl, res?.message || '查询失败');
       }
       setButtonLoading(triggerBtn, false);
     }
@@ -1606,7 +1435,7 @@ function requestSentenceParse(panel, data, triggerBtn) {
           resultEl.classList.remove('is-error');
         }
       } else {
-        setPanelError(resultEl, res?.message || 'DeepSeek 请求失败');
+        setPanelError(resultEl, res?.message || '查询失败');
       }
       setButtonLoading(triggerBtn, false);
     }
@@ -1625,6 +1454,7 @@ function removeMeaningPanel() {
   if (panel._outsideClickHandler) {
     document.removeEventListener('mousedown', panel._outsideClickHandler);
   }
+  panel._dispose?.();
   panel.remove();
 }
 
@@ -1638,7 +1468,7 @@ function getSelectionRect(selection) {
   return null;
 }
 
-function positionMeaningPanel(panel, rect, options = {}) {
+function positionMeaningPanel(panel, rect) {
   const margin = 8;
   if (!rect) {
     panel.style.top = `${margin}px`;
@@ -1646,14 +1476,10 @@ function positionMeaningPanel(panel, rect, options = {}) {
     return;
   }
 
-  const preferLeft = Boolean(options?.preferLeft);
   const panelRect = panel.getBoundingClientRect();
   let left = rect.left;
   let top = rect.bottom + margin;
 
-  if (preferLeft) {
-    left = rect.left - panelRect.width - margin;
-  }
   if (left + panelRect.width > window.innerWidth - margin) {
     left = window.innerWidth - panelRect.width - margin;
   }
@@ -1669,20 +1495,22 @@ function positionMeaningPanel(panel, rect, options = {}) {
 }
 
 function getPanelMeaning(panel) {
+  if (panel?.querySelector('[data-meaning].is-error')) return '';
   const raw = panel?.querySelector('[data-meaning]')?.textContent?.trim() || '';
   if (!raw) return '';
-  if (raw.includes('正在查询') || raw.includes('DeepSeek 请求失败')) return '';
+  if (raw.includes('正在查询') || raw.includes('查询失败')) return '';
   if (raw.includes('仅翻译整句')) return '';
-  if (raw.includes('正在查询本地词典')) return '';
+  if (raw.includes('暂未判断出句中义')) return '';
   return raw;
 }
 
 function getPanelTranslation(panel) {
+  if (panel?.querySelector('[data-translation].is-error')) return '';
   const raw = panel?.querySelector('[data-translation]')?.textContent?.trim() || '';
   if (!raw) return '';
   if (raw.includes('点击“翻译整句”')) return '';
   if (raw.includes('正在翻译')) return '';
-  if (raw.includes('DeepSeek 请求失败')) return '';
+  if (raw.includes('查询失败')) return '';
   return raw;
 }
 
@@ -1724,8 +1552,8 @@ function sendMeaningToAnki(data, triggerBtn) {
         return;
       }
       if (res?.success) {
+        if (panel?.isConnected) removeMeaningPanel();
         showToast('已追加到 Anki');
-        removeMeaningPanel();
       } else {
         showToast(res?.message || '发送失败');
       }
@@ -1747,15 +1575,15 @@ async function sendVocabToAnki(data, triggerBtn) {
   let normalizedWord = '';
   let entry = null;
   try {
-    normalizedWord = await normalizeSelection(rawWord);
-    entry = (panel && panel._ecdictEntry) || (await fetchEcdictEntry(normalizedWord));
+    entry = panel?._fullEntry || await fetchEcdictEntry(rawWord);
+    normalizedWord = entry?.vocabulary_key || entry?.word || rawWord;
   } catch (err) {
     setButtonLoading(triggerBtn, false);
     showToast(normalizeExtensionError(err));
     return;
   }
   if (!entry) {
-    showToast('未找到本地词典释义');
+    showToast('未找到词典释义');
     setButtonLoading(triggerBtn, false);
     return;
   }
@@ -1795,7 +1623,7 @@ async function sendVocabToAnki(data, triggerBtn) {
 function fetchEcdictEntry(word) {
   return new Promise((resolve) => {
     safeSendMessage(
-      { type: 'lookup-ecdict', payload: { word } },
+      { type: 'club-lookup', payload: { word, full: true } },
       (res, err) => {
         if (err) {
           resolve(null);
@@ -1958,6 +1786,13 @@ function normalizeExtensionError(err) {
 }
 
 function showToast(message) {
+  const feedback = document.querySelector('#deepseek-meaning-panel:modal [data-feedback]');
+  if (feedback) {
+    feedback.textContent = message;
+    clearTimeout(feedback._timer);
+    feedback._timer = setTimeout(() => { feedback.textContent = ''; }, 3000);
+    return;
+  }
   let toast = document.getElementById(TOAST_ID);
   if (!toast) {
     toast = document.createElement('div');
@@ -1980,295 +1815,6 @@ function safeSendMessageAsync(message) {
       resolve(res);
     });
   });
-}
-
-function shouldSkipPageTranslateElement(element) {
-  if (!element || !(element instanceof Element)) return true;
-  if (
-    element.closest?.(
-      `#${PANEL_ID},#${MEANING_PANEL_ID},#${YT_RT_PANEL_ID},#${YT_RT_OVERLAY_ID},#${YT_RT_REOPEN_BTN_ID},#${YT_RT_TOGGLE_ID}`
-    )
-  ) {
-    return true;
-  }
-  if (
-    element.closest?.(
-      'header,nav,footer,aside,dialog,menu,[role="navigation"],[role="banner"],[role="toolbar"],[role="menubar"],[role="menu"],[role="dialog"],[aria-label*="nav" i],[aria-label*="menu" i]'
-    )
-  ) {
-    return true;
-  }
-  const tag = String(element.tagName || '').toLowerCase();
-  if (
-    [
-      'script',
-      'style',
-      'noscript',
-      'textarea',
-      'input',
-      'select',
-      'option',
-      'button',
-      'code',
-      'pre',
-      'kbd',
-      'samp',
-      'svg',
-      'canvas'
-    ].includes(tag)
-  ) {
-    return true;
-  }
-  if (element.isContentEditable) return true;
-  return false;
-}
-
-function normalizePageTranslationText(text) {
-  return String(text || '').replace(/\s+/g, ' ').trim();
-}
-
-function getElementOwnTranslatableText(element) {
-  if (!element || !(element instanceof HTMLElement)) return '';
-  const clone = element.cloneNode(true);
-  if (!(clone instanceof HTMLElement)) {
-    return normalizePageTranslationText(element.innerText || element.textContent || '');
-  }
-  clone
-    .querySelectorAll('.extra-word-page-translation,.extra-word-page-translation-spinner,[data-extra-word-translated="1"]')
-    .forEach((node) => node.remove());
-  return normalizePageTranslationText(clone.innerText || clone.textContent || '');
-}
-
-function isPageTranslationCandidateElement(element) {
-  if (!element || !(element instanceof HTMLElement)) return false;
-  if (shouldSkipPageTranslateElement(element)) return false;
-  if (element.dataset.extraWordTranslated === '1') return false;
-  if (element.dataset.extraWordTranslationPending === '1') return false;
-  if (element.querySelector?.('.extra-word-page-translation')) return false;
-  if (element.childElementCount > 6) return false;
-  const tag = String(element.tagName || '').toLowerCase();
-  const allowedTags = ['p', 'li', 'blockquote', 'figcaption', 'summary', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
-  if (!allowedTags.includes(tag)) return false;
-  const text = getElementOwnTranslatableText(element);
-  if (!text || text.length < 6) return false;
-  if (!/[A-Za-z]/.test(text)) return false;
-  if (text.length > 1800) return false;
-  return true;
-}
-
-function collectTranslatableBlocks(root = document.body) {
-  if (!root) return [];
-  const candidates = Array.from(root.querySelectorAll('p,li,blockquote,figcaption,summary,td,th,h1,h2,h3,h4,h5,h6')).sort(
-    (a, b) => getElementDepth(b) - getElementDepth(a)
-  );
-  const records = [];
-  const seen = new Set();
-  candidates.forEach((element) => {
-    if (!isPageTranslationCandidateElement(element)) return;
-    if (records.some((record) => record.element.contains(element) || element.contains(record.element))) return;
-    const text = getElementOwnTranslatableText(element);
-    if (!text) return;
-    const dedupeKey = `${text.slice(0, 120)}|${Math.round(element.getBoundingClientRect().top)}`;
-    if (seen.has(dedupeKey)) return;
-    seen.add(dedupeKey);
-    records.push({
-      element,
-      normalized: text
-    });
-  });
-  return records;
-}
-
-function getElementDepth(element) {
-  let depth = 0;
-  let current = element;
-  while (current?.parentElement) {
-    depth += 1;
-    current = current.parentElement;
-  }
-  return depth;
-}
-
-function isElementInsideTranslationViewport(element, margin = PAGE_TRANSLATION_VIEWPORT_MARGIN_PX) {
-  if (!element || !(element instanceof HTMLElement) || !element.isConnected) return false;
-  const rect = element.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return false;
-  const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
-  return rect.bottom >= -margin && rect.top <= viewportHeight + margin;
-}
-
-function collectViewportTranslatableBlocks(root = document.body) {
-  return collectTranslatableBlocks(root).filter((record) =>
-    isElementInsideTranslationViewport(record?.element)
-  );
-}
-
-function buildPageTranslationGroups(records) {
-  const groups = [];
-  let current = [];
-  let currentChars = 0;
-  records.forEach((record) => {
-    const text = String(record?.normalized || '');
-    if (!text) return;
-    if (current.length > 0 && (current.length >= 12 || currentChars + text.length > 1200)) {
-      groups.push(current);
-      current = [];
-      currentChars = 0;
-    }
-    current.push(record);
-    currentChars += text.length;
-  });
-  if (current.length) groups.push(current);
-  return groups;
-}
-
-function ensurePageTranslationSpinner(record) {
-  const element = record?.element;
-  if (!element || !element.isConnected) return null;
-  if (record.spinnerEl?.isConnected) return record.spinnerEl;
-  element.dataset.extraWordTranslationPending = '1';
-  const spinnerEl = document.createElement('span');
-  spinnerEl.className = 'extra-word-page-translation-spinner';
-  spinnerEl.setAttribute('aria-hidden', 'true');
-  element.appendChild(spinnerEl);
-  record.spinnerEl = spinnerEl;
-  return spinnerEl;
-}
-
-function clearPageTranslationSpinner(record) {
-  if (!record) return;
-  if (record.element instanceof HTMLElement) {
-    delete record.element.dataset.extraWordTranslationPending;
-  }
-  record.spinnerEl?.remove?.();
-  record.spinnerEl = null;
-}
-
-function bindPageTranslationViewportListeners() {
-  if (pageTranslationScrollBound) return;
-  pageTranslationScrollBound = true;
-  window.addEventListener('scroll', scheduleViewportTranslationRefresh, { passive: true });
-  window.addEventListener('resize', scheduleViewportTranslationRefresh, { passive: true });
-}
-
-function unbindPageTranslationViewportListeners() {
-  if (!pageTranslationScrollBound) return;
-  pageTranslationScrollBound = false;
-  window.removeEventListener('scroll', scheduleViewportTranslationRefresh);
-  window.removeEventListener('resize', scheduleViewportTranslationRefresh);
-}
-
-function scheduleViewportTranslationRefresh() {
-  if (!pageTranslationModeEnabled) return;
-  if (pageTranslationScrollTimer) {
-    clearTimeout(pageTranslationScrollTimer);
-  }
-  pageTranslationScrollTimer = window.setTimeout(() => {
-    pageTranslationScrollTimer = 0;
-    if (!pageTranslationModeEnabled || pageTranslationInFlight) return;
-    translateVisiblePageBlocks().catch(() => {});
-  }, PAGE_TRANSLATION_SCROLL_DEBOUNCE_MS);
-}
-
-async function translateVisiblePageBlocks() {
-  const root = document.body;
-  if (!root) return { pageTranslated: pageTranslationModeEnabled, count: pageTranslationRecords.length };
-  const records = collectViewportTranslatableBlocks(root);
-  if (!records.length) {
-    return { pageTranslated: pageTranslationModeEnabled, count: pageTranslationRecords.length };
-  }
-
-  pageTranslationInFlight = true;
-  try {
-    const groups = buildPageTranslationGroups(records);
-    for (const group of groups) {
-      group.forEach((record) => ensurePageTranslationSpinner(record));
-      const texts = group.map((item) => item.normalized);
-      let translated = await requestRealtimeGroupedTranslationWithTimeout(texts, 12000);
-      if (translated.length !== texts.length) {
-        translated = await requestRealtimeBatchTranslationWithTimeout(texts, 12000);
-      }
-      if (translated.length !== texts.length) {
-        group.forEach((record) => clearPageTranslationSpinner(record));
-        continue;
-      }
-      group.forEach((record, index) => {
-        const applied = applyTranslatedTextRecord(record, translated[index]);
-        if (applied) pageTranslationRecords.push(record);
-      });
-    }
-    pageTranslationApplied = pageTranslationRecords.length > 0;
-    return {
-      pageTranslated: pageTranslationModeEnabled,
-      count: pageTranslationRecords.length
-    };
-  } finally {
-    pageTranslationInFlight = false;
-  }
-}
-
-function applyTranslatedTextRecord(record, translatedText) {
-  const element = record?.element;
-  if (!element || !element.isConnected) return false;
-  const translated = String(translatedText || '').trim();
-  if (!translated) return false;
-  clearPageTranslationSpinner(record);
-  const translationEl = document.createElement('div');
-  translationEl.className = 'extra-word-page-translation';
-  translationEl.textContent = translated;
-  element.dataset.extraWordTranslated = '1';
-  element.style.overflowWrap = 'anywhere';
-  element.style.wordBreak = 'break-word';
-  translationEl.style.overflowWrap = 'anywhere';
-  translationEl.style.wordBreak = 'break-word';
-  element.insertAdjacentElement('afterend', translationEl);
-  record.translationEl = translationEl;
-  return true;
-}
-
-async function translateCurrentPage() {
-  if (pageTranslationInFlight) {
-    return { pageTranslated: pageTranslationModeEnabled, count: pageTranslationRecords.length };
-  }
-  if (pageTranslationModeEnabled) {
-    return restoreTranslatedPage();
-  }
-
-  const root = document.body;
-  if (!root) {
-    throw new Error('页面主体不可用');
-  }
-  const records = collectViewportTranslatableBlocks(root);
-  if (!records.length) {
-    return { pageTranslated: false, count: 0 };
-  }
-  pageTranslationModeEnabled = true;
-  bindPageTranslationViewportListeners();
-  return translateVisiblePageBlocks();
-}
-
-async function restoreTranslatedPage() {
-  pageTranslationRecords.forEach((record) => {
-    const element = record?.element;
-    if (element instanceof HTMLElement) {
-      delete element.dataset.extraWordTranslated;
-    }
-    clearPageTranslationSpinner(record);
-    record?.translationEl?.remove?.();
-  });
-  pageTranslationRecords.length = 0;
-  pageTranslationApplied = false;
-  pageTranslationModeEnabled = false;
-  pageTranslationInFlight = false;
-  if (pageTranslationScrollTimer) {
-    clearTimeout(pageTranslationScrollTimer);
-    pageTranslationScrollTimer = 0;
-  }
-  unbindPageTranslationViewportListeners();
-  return {
-    pageTranslated: false,
-    count: 0
-  };
 }
 
 function isLikelyHtmlResponse(contentType, rawText) {
@@ -2338,7 +1884,7 @@ function getTimedtextUrlSummary(rawUrl) {
     if (!url.pathname.includes('/api/timedtext')) return null;
     const pick = (name) => String(url.searchParams.get(name) || '');
     const expireRaw = pick('expire');
-    const expireSec = Number(expireRaw);
+    const expireSec = expireRaw ? Number(expireRaw) : NaN;
     const nowSec = Date.now() / 1000;
     return {
       v: pick('v'),
@@ -2473,10 +2019,10 @@ async function fetchTextViaBackground(url, options = {}) {
 }
 
 function initRealtimeSubtitleTranslator() {
+  if (!/(^|\.)youtube(-nocookie)?\.com$/i.test(location.hostname)) return;
   bindRealtimeLayoutEvents();
-  setInterval(() => {
-    maybeSetupRealtimeSubtitleObserver();
-  }, 1200);
+  window.addEventListener('yt-navigate-finish', maybeSetupRealtimeSubtitleObserver);
+  setInterval(maybeSetupRealtimeSubtitleObserver, 1000);
   maybeSetupRealtimeSubtitleObserver();
 }
 
@@ -2629,30 +2175,29 @@ function isYouTubeFullscreenMode(watchFlexy) {
 
 function maybeSetupRealtimeSubtitleObserver() {
   if (!isYouTubeRuntimePage()) {
-    teardownRealtimeSubtitleObserver();
+    if (ytRtObserver || ytRtRouteKey) teardownRealtimeSubtitleObserver();
     return;
   }
   ensureRealtimeSubtitleUi();
   ensureWatchFlexyLayoutObserver();
   syncRealtimePanelLayout();
 
-  const routeKey = `${location.host}${location.pathname}${location.search}`;
+  const routeKey = getCurrentYouTubeVideoKey();
   if (routeKey !== ytRtRouteKey) {
     ytRtRouteKey = routeKey;
+    setCaptionMode('');
+    liveArchive.length = 0;
     ytRtLastCaption = '';
-    ytRtQueuedText = '';
-    ytRtQueuedVideoTime = -1;
     ytRtActiveItemId = '';
     ytRtActiveIndex = -1;
     ytRtItems = [];
     ytRtStatusText = '加载字幕中...';
     ytRtTranscriptLoadedVideoKey = '';
     ytRtTranscriptLoadingVideoKey = '';
-    ytRtFullTranscriptTriedVideoKey = '';
     ytRtHasFullTimeline = false;
-    ytRtAutoCcTriedVideoKey = '';
+    ytRtRequestedVideoKey = '';
+    ytCaptionLastTrack = null;
     ytRtLoadingPromise = null;
-    ytRtNextLoadAt = 0;
     ytRtLastPlaybackSeconds = -1;
     ytRtLastVideoPausedState = null;
     ytRtHtmlRetryAtByVideo.clear();
@@ -2660,43 +2205,29 @@ function maybeSetupRealtimeSubtitleObserver() {
     ytRtNextFullTranscriptTryAtByVideo.clear();
     ytRtPlayerResponseCache.clear();
     ytRtCaptionTrackCache.clear();
-    ytRtImmediateLaneInFlight = false;
-    ytRtPrefetchLaneInFlight = false;
-    ytRtInitialActiveSkipRemaining = 0;
-    ytRtHasDispatchedActiveOnce = false;
-    ytRtBackfillInFlight = false;
-    ytRtBackfillCursor = 0;
-    resetBackfillTimesliceBudget();
-    clearTimeout(ytRtActiveWatchdogTimer);
-    ytRtActiveWatchdogTimer = 0;
-    ytRtActiveWatchdogKey = '';
-    clearTimeout(ytRtBackfillTimer);
-    ytRtBackfillTimer = 0;
-    clearTimeout(ytRtPrefetchTimer);
-    ytRtPrefetchTimer = 0;
-    ytRtOverlayPendingItemId = '';
-    ytRtTranslationInflight.clear();
-    ytRtImmediateInflightByItem.clear();
-    ytRtFixedChunkInflight.clear();
-    ytRtFixedChunkLastRequestAt.clear();
-    ytRtBackfillFailedAt.clear();
-    clearTimelineTranslationState();
-    ytRtFullTranscriptInflightByVideo.clear();
-    ytRtFullTranscriptKickoffByVideo.clear();
-    ytRtSkipReasonLogAt.clear();
-    ytRtMetrics = buildEmptyRealtimeMetrics();
-    updateRealtimeInflightMetrics();
+    resetTranslations();
+    initYouTubeCaptionBridge();
     renderRealtimeSubtitleList();
     renderRealtimeSubtitleOverlay(null);
   }
 
-  if (ytRtObserver) return;
-  ytRtObserver = new MutationObserver(() => {
-    scheduleRealtimeSubtitleCapture();
-  });
-  ytRtObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+  if (!ytRtObserver) {
+    ytRtObserver = new MutationObserver(records => {
+      if (ytRtHasFullTimeline || !ytRtEnabled) return;
+      if (records.some(change => {
+        const target = change.target.nodeType === Node.ELEMENT_NODE ? change.target : change.target.parentElement;
+        return target?.closest?.('.ytp-caption-window-container, .caption-window, .ytp-caption-segment, .ytp-subtitles-button');
+      })) {
+        scheduleRealtimeSubtitleCapture();
+      }
+    });
+    ytRtObserver.observe(document.body, {
+      childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-pressed']
+    });
+  }
   startRealtimePlaybackSync();
-  scheduleRealtimeSubtitleCapture();
+  if (!ytRtHasFullTimeline) scheduleRealtimeSubtitleCapture();
+  else if (ytRtItems.length && !document.querySelector('#' + YT_RT_PANEL_ID + ' [data-yt-rt-item-id]')) renderRealtimeSubtitleList();
 }
 
 function syncRealtimePanelLayout() {
@@ -2810,39 +2341,22 @@ function teardownRealtimeSubtitleObserver() {
     clearTimeout(timer);
   }
   ytRtLayoutBurstTimers = [];
-  clearTimeout(ytRtBackfillTimer);
-  ytRtBackfillTimer = 0;
-  ytRtOverlayPendingItemId = '';
   clearInterval(ytRtPlaybackTimer);
   ytRtPlaybackTimer = 0;
-  ytRtLoadingPromise = null;
-  ytRtNextLoadAt = 0;
-  ytRtLastPlaybackSeconds = -1;
-  ytRtLastVideoPausedState = null;
-  clearTimeout(ytRtPrefetchTimer);
-  ytRtPrefetchTimer = 0;
-  ytRtImmediateLaneInFlight = false;
-  ytRtPrefetchLaneInFlight = false;
-  ytRtInitialActiveSkipRemaining = 0;
-  ytRtBackfillInFlight = false;
-  ytRtBackfillCursor = 0;
-  resetBackfillTimesliceBudget();
-  clearTimeout(ytRtActiveWatchdogTimer);
-  ytRtActiveWatchdogTimer = 0;
-  ytRtActiveWatchdogKey = '';
-  ytRtTranslationInflight.clear();
-  ytRtImmediateInflightByItem.clear();
-  ytRtFixedChunkInflight.clear();
-  ytRtFixedChunkLastRequestAt.clear();
-  ytRtBackfillFailedAt.clear();
-  clearTimelineTranslationState();
-  ytRtFullTranscriptInflightByVideo.clear();
-  ytRtFullTranscriptKickoffByVideo.clear();
-  ytRtSkipReasonLogAt.clear();
-  ytRtMetrics = buildEmptyRealtimeMetrics();
-  updateRealtimeInflightMetrics();
-  ytRtHasDispatchedActiveOnce = false;
-  ytRtNextFullTranscriptTryAtByVideo.clear();
+  observedVideo?.removeEventListener('seeked', onPlaybackSeek);
+  observedVideo = null;
+  resetTranslations();
+  subtitleDownload = null;
+  liveArchive.length = 0;
+  ytRtRouteKey = '';
+  ytRtActiveIndex = -1;
+  ytRtItems = [];
+  ytRtHasFullTimeline = false;
+  ytRtRequestedVideoKey = '';
+  for (const id of [YT_RT_PANEL_ID, YT_RT_OVERLAY_ID, YT_RT_TOGGLE_ID, YT_RT_REOPEN_BTN_ID]) {
+    document.getElementById(id)?.remove();
+  }
+  ytRtOverlayDragBound = false;
   document
     .querySelector('ytd-watch-flexy')
     ?.classList?.remove(
@@ -2862,7 +2376,7 @@ function syncNativeCaptionVisibility() {
     Boolean(watchFlexy) &&
     Boolean(panel) &&
     !panel.classList.contains('is-hidden') &&
-    ytRtEnabled === true;
+    ytRtActiveIndex >= 0 && ytRtEnabled === true;
   watchFlexy?.classList?.toggle(YT_RT_HIDE_NATIVE_CAPTIONS_CLASS, shouldHideNative);
 }
 
@@ -2931,8 +2445,14 @@ function applyRealtimeOverlayPos() {
   const overlay = document.getElementById(YT_RT_OVERLAY_ID);
   if (!overlay) return;
   const pos = getRealtimeOverlayPos();
-  overlay.style.left = `${pos.xPct}%`;
-  overlay.style.top = `${pos.yPct}%`;
+  const parent = overlay.offsetParent;
+  const clamp = (percent, size, full) => {
+    if (!size || !full) return percent;
+    const margin = Math.min(50, (size / 2 + 6) * 100 / full);
+    return Math.min(100 - margin, Math.max(margin, percent));
+  };
+  overlay.style.left = `${clamp(pos.xPct, overlay.offsetWidth, parent?.clientWidth)}%`;
+  overlay.style.top = `${clamp(pos.yPct, overlay.offsetHeight, parent?.clientHeight)}%`;
 }
 
 function syncRealtimeOverlayLayout() {
@@ -3006,15 +2526,16 @@ function setRealtimeEnabled(nextEnabled) {
   const panel = document.getElementById(YT_RT_PANEL_ID);
   const reopenBtn = document.getElementById(YT_RT_REOPEN_BTN_ID);
   if (!enabled) {
+    resetTranslations();
     panel?.classList.add('is-hidden');
     reopenBtn?.classList.remove('is-active');
     renderRealtimeSubtitleOverlay(null);
   } else {
     panel?.classList.remove('is-hidden');
     reopenBtn?.classList.remove('is-active');
-    if (!ytRtItems.length) {
-      loadRealtimeTranscript(false).catch(() => {});
-    } else {
+    ytRtRequestedVideoKey = getCurrentYouTubeVideoKey();
+    loadRealtimeTranscript(false).then(() => queueWindow(ytRtActiveIndex)).catch(() => {});
+    if (ytRtItems.length) {
       renderRealtimeSubtitleList();
       syncRealtimeActiveItemByPlayback(true);
       renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex] || null);
@@ -3068,32 +2589,11 @@ function enableRealtimeOverlayDrag(overlay) {
 }
 
 function isYouTubeRuntimePage() {
-  const host = String(location.host || '').toLowerCase();
-  if (!host.includes('youtube.com') && !host.includes('youtube-nocookie.com')) {
+  if (!/(^|\.)youtube(-nocookie)?\.com$/i.test(location.hostname)) {
     return false;
   }
   const path = String(location.pathname || '');
   return path.startsWith('/watch') || path.startsWith('/shorts') || path.startsWith('/embed/');
-}
-
-function startRealtimePlaybackSync() {
-  if (ytRtPlaybackTimer) return;
-  ytRtPlaybackTimer = window.setInterval(() => {
-    if (!ytRtEnabled) return;
-    const video = getCurrentVideoElement();
-    const paused = Boolean(video?.paused);
-    if (ytRtLastVideoPausedState !== paused) {
-      ytRtLastVideoPausedState = paused;
-      if (!paused) {
-        const videoKey = ytRtTranscriptLoadedVideoKey;
-        if (videoKey && hasUntranslatedTimelineItems()) {
-          schedulePrefetchLane(videoKey, 0, { centerIndex: ytRtActiveIndex });
-          scheduleBackfillLane(videoKey, 240);
-        }
-      }
-    }
-    syncRealtimeActiveItemByPlayback(true);
-  }, YT_RT_PLAYBACK_SYNC_MS);
 }
 
 function getCurrentYouTubeVideoKey() {
@@ -3192,9 +2692,13 @@ function handleYouTubeCaptionBridgeMessage(event) {
 
   if (data.type === YT_CAPTION_TRACK_MESSAGE_TYPE) {
     const payload = normalizeBridgeTrackPayload(data.payload);
-    if (!payload) return;
+    if (!payload || payload.videoId !== getCurrentYouTubeVideoKey()) return;
 
     if (payload.baseUrl) {
+      if (!ytRtHasFullTimeline && ytRtRequestedVideoKey === payload.videoId && !ytRtFullTranscriptInflightByVideo.has(payload.videoId)) {
+        ytRtNextFullTranscriptTryAtByVideo.delete(payload.videoId);
+        scheduleRealtimeSubtitleCapture();
+      }
       ytCaptionLastTrack = payload;
       ytRtCaptionTrackCache.set(payload.videoId, payload);
       if (ytRtCaptionTrackCache.size > 8) {
@@ -3309,7 +2813,7 @@ async function requestCaptionTrackFromBridge(videoId) {
   });
 
   const normalized = normalizeBridgeTrackPayload(payload);
-  if (!normalized?.baseUrl) return null;
+  if (!normalized?.baseUrl) return normalized?.status === 'LOGIN_REQUIRED' ? normalized : null;
   ytRtCaptionTrackCache.set(key, normalized);
   return normalized;
 }
@@ -3348,16 +2852,23 @@ async function requestSubtitleTextViaBridge(rawUrl) {
   });
 }
 
-function findTimedtextUrlFromPerformance(videoId) {
+function findTimedtextUrlFromPerformance(videoId, nativeTrack = null) {
   const key = String(videoId || '').trim();
   const entries = performance.getEntriesByType('resource');
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const name = String(entries[i]?.name || '');
-    if (!name || !name.includes('timedtext')) continue;
+    if (!name.includes('/api/timedtext')) continue;
     try {
       const url = new URL(name, location.origin);
-      const v = String(url.searchParams.get('v') || '').trim();
-      if (key && v && v !== key) continue;
+      if (url.origin !== location.origin || url.pathname !== '/api/timedtext' ||
+          url.searchParams.get('v') !== key || url.searchParams.has('tlang')) continue;
+      if (nativeTrack) {
+        const lang = url.searchParams.get('lang');
+        if (!entries[i].decodedBodySize || getTimedtextExpireState(name).isExpired ||
+            !['json3', 'vtt'].includes(url.searchParams.get('fmt')) ||
+            (nativeTrack.languageCode && nativeTrack.languageCode !== lang) ||
+            (nativeTrack.baseUrl && nativeTrack.isAsr !== (url.searchParams.get('kind') === 'asr'))) continue;
+      }
       return url.toString();
     } catch (_) {
       // ignore malformed entry
@@ -3408,9 +2919,10 @@ function buildBridgeAttemptRecord({
   };
 }
 
-async function fetchSubtitleWithBridgeRetry(requestUrl, format, attempts) {
+async function fetchSubtitleWithBridgeRetry(requestUrl, format, attempts, stale = () => false) {
   let htmlAttempts = 0;
   for (let index = 0; index < YT_PAGE_FETCH_BACKOFF_MS.length; index += 1) {
+    if (stale()) break;
     const attempt = index + 1;
     const response = await requestSubtitleTextViaBridge(requestUrl);
     const status = Number(response?.status || 0);
@@ -3485,7 +2997,7 @@ async function fetchSubtitleWithBridgeRetry(requestUrl, format, attempts) {
   };
 }
 
-async function buildPageContextPayload(videoId, track, fallbackUrl) {
+async function buildPageContextPayload(videoId, track, fallbackUrl, stale) {
   const payload = {
     source: 'INJECTED_FETCH',
     htmlReason: '',
@@ -3501,6 +3013,25 @@ async function buildPageContextPayload(videoId, track, fallbackUrl) {
     }
   };
   const startAt = Date.now();
+  // The player may already have successfully loaded its own formatted URL.
+  // Try that exact URL before rebuilding parameters or retrying empty responses.
+  const nativeUrl = findTimedtextUrlFromPerformance(videoId, track || {});
+  if (nativeUrl) {
+    const response = await requestSubtitleTextViaBridge(nativeUrl);
+    if (stale()) return payload;
+    const params = new URL(nativeUrl).searchParams;
+    const format = params.get('fmt');
+    const body = response?.text?.trim();
+    if (response?.ok && !response.isHtml && body &&
+        (format === 'json3' ? body.includes('"events"') : body.startsWith('WEBVTT'))) {
+      payload.responses.push({
+        source: 'PLAYER_CC', format, body, contentType: response.contentType,
+        languageCode: params.get('lang'), isAsr: params.get('kind') === 'asr'
+      });
+      payload.timings.pageFetchMs = Date.now() - startAt;
+      return payload;
+    }
+  }
   const seen = new Set();
   const candidates = [];
   const skippedCandidates = [];
@@ -3523,7 +3054,7 @@ async function buildPageContextPayload(videoId, track, fallbackUrl) {
       baseUrl: key,
       source,
       languageCode: String(languageCode || '').trim(),
-      isAsr: Boolean(isAsr),
+      isAsr: Boolean(isAsr) || /[?&](?:kind|caps)=asr(?:&|$)/i.test(key),
       expire,
       priority
     });
@@ -3535,7 +3066,7 @@ async function buildPageContextPayload(videoId, track, fallbackUrl) {
   if (fallbackUrl) {
     pushCandidate(fallbackUrl, 'PERF_ENTRY', '', false);
   }
-  const perfUrl = await findTimedtextUrlFromPerformanceWithRetry(videoId);
+  const perfUrl = findTimedtextUrlFromPerformance(videoId);
   if (perfUrl) {
     pushCandidate(perfUrl, 'PERF_ENTRY_SCAN', '', false);
   }
@@ -3557,43 +3088,23 @@ async function buildPageContextPayload(videoId, track, fallbackUrl) {
 
   for (let i = 0; i < candidates.length; i += 1) {
     const candidate = candidates[i];
-    const vttUrl = buildCaptionVttUrl(candidate.baseUrl);
-    const vttResult = await fetchSubtitleWithBridgeRetry(vttUrl, 'vtt', payload.attempts);
-    if (vttResult.ok) {
-      payload.source = String(vttResult.source || 'INJECTED_FETCH');
-      payload.responses.push({
-        candidateIndex: i,
-        source: candidate.source,
-        format: 'vtt',
-        contentType: vttResult.contentType,
-        body: vttResult.body,
-        languageCode: candidate.languageCode,
-        isAsr: candidate.isAsr
-      });
-      break;
+    // ASR's JSON3 includes per-word offsets and avoids most roll-up duplicates.
+    const formats = candidate.isAsr ? ['json3', 'vtt'] : ['vtt', 'json3'];
+    for (const format of formats) {
+      const url = format === 'json3' ? buildCaptionJsonUrl(candidate.baseUrl) : buildCaptionVttUrl(candidate.baseUrl);
+      if (stale()) return payload;
+      const result = await fetchSubtitleWithBridgeRetry(url, format, payload.attempts, stale);
+      if (result.ok) {
+        payload.source = String(result.source || 'INJECTED_FETCH');
+        payload.responses.push({
+          candidateIndex: i, source: candidate.source, format, contentType: result.contentType,
+          body: result.body, languageCode: candidate.languageCode, isAsr: candidate.isAsr
+        });
+        break;
+      }
+      if (result.error === 'HTML_RESPONSE') payload.htmlReason = result.htmlReason || payload.htmlReason;
     }
-    if (vttResult.error === 'HTML_RESPONSE') {
-      payload.htmlReason = vttResult.htmlReason || payload.htmlReason;
-    }
-
-    const jsonUrl = buildCaptionJsonUrl(candidate.baseUrl);
-    const jsonResult = await fetchSubtitleWithBridgeRetry(jsonUrl, 'json3', payload.attempts);
-    if (jsonResult.ok) {
-      payload.source = String(jsonResult.source || 'INJECTED_FETCH');
-      payload.responses.push({
-        candidateIndex: i,
-        source: candidate.source,
-        format: 'json3',
-        contentType: jsonResult.contentType,
-        body: jsonResult.body,
-        languageCode: candidate.languageCode,
-        isAsr: candidate.isAsr
-      });
-      break;
-    }
-    if (jsonResult.error === 'HTML_RESPONSE') {
-      payload.htmlReason = jsonResult.htmlReason || payload.htmlReason;
-    }
+    if (payload.responses.length) break;
   }
   payload.timings.pageFetchMs = Date.now() - startAt;
   payload.adSignals.adPlayingAtEnd = isYouTubeAdPlaying();
@@ -3701,7 +3212,7 @@ async function tryLoadSubtitlesViaBridgeFallback(videoKey, track, fallbackUrl) {
 function mapSubtitleBundleToRealtimeItems(bundle, videoKey) {
   const rawItems = Array.isArray(bundle?.items) ? bundle.items : [];
   const items = [];
-  rawItems.forEach((item, index) => {
+  rawItems.forEach(item => {
     const text = normalizeCaptionText(item?.text || '');
     if (!text) return;
     const start = Number(item?.startTimeSeconds);
@@ -3709,51 +3220,39 @@ function mapSubtitleBundleToRealtimeItems(bundle, videoKey) {
     if (!Number.isFinite(start) || start < 0) return;
     const safeEnd = Number.isFinite(end) && end > start ? end : start + 2.2;
     items.push({
-      id: String(item?.id || `${videoKey}-${index + 1}`),
-      source: text,
-      translation: '',
-      videoTimeSeconds: start,
-      endTimeSeconds: safeEnd,
-      mergedFromCount: 1,
-      createdAt: Date.now()
+      source: text, videoTimeSeconds: start, endTimeSeconds: safeEnd, offsets: item.offsets
     });
   });
-  return dedupeRealtimeCaptionItems(items);
+  return sentenceTimeline(items, videoKey);
 }
 
-async function applyLoadedRealtimeItems(videoKey, items) {
-  ytRtItems = Array.isArray(items) ? items : [];
-  ytRtItems.forEach((item) => {
-    hydrateTimelineItemTranslation(videoKey, item);
-  });
-  ytRtStatusText = '';
-  ytRtNextLoadAt = 0;
+function setCaptionMode(mode) {
+  captionMode = mode;
+  const title = document.querySelector('#' + YT_RT_PANEL_ID + ' .yt-rt-panel__title');
+  if (title) title.textContent = mode || '实时翻译';
+}
+
+function applyLoadedRealtimeItems(videoKey, items, mode = '字幕轨预译') {
+  stopTranscript?.();
+  ytRtNextFullTranscriptTryAtByVideo.delete(videoKey);
+  setCaptionMode(mode);
+  resetLiveCaptions();
+  translations.reset();
+  liveArchive.length = 0;
+  ytRtItems = items;
+  if (ytRtCanTranslate && cueTranslations.size) {
+    for (const item of items) item.translation = cueTranslations.get(cueCacheKey(videoKey, item)) || '';
+  }
+  ytRtHasFullTimeline = true;
   ytRtTranscriptLoadedVideoKey = videoKey;
+  ytRtStatusText = '';
   ytRtActiveItemId = '';
   ytRtActiveIndex = -1;
   ytRtLastPlaybackSeconds = -1;
-  ytRtHasDispatchedActiveOnce = false;
-  ytRtImmediateLaneInFlight = false;
-  ytRtPrefetchLaneInFlight = false;
-  ytRtImmediateInflightByItem.clear();
-  updateRealtimeInflightMetrics();
-  resetBackfillTimesliceBudget();
-  ytRtInitialActiveSkipRemaining = Math.max(
-    0,
-    Math.min(getRealtimeColdStartSkipCount(), ytRtItems.length)
-  );
-  renderRealtimeSubtitleList();
-  syncRealtimeActiveItemByPlayback(true);
-
-  const canTranslate = await ensureRealtimeTranslationCapability();
-  if (canTranslate === false) {
-    renderRealtimeSubtitleList();
-  }
-  if (Number.isInteger(ytRtActiveIndex) && ytRtActiveIndex >= 0) {
-    triggerActiveSentenceTranslation(videoKey, ytRtActiveIndex);
-  }
-  schedulePrefetchLane(videoKey, 120);
-  scheduleBackfillLane(videoKey, 1800);
+  if (!ytRtCanTranslate) reportSubtitleError('请在插件设置中登录 Book Club 或配置个人 Key');
+  renderRealtimeSubtitleOverlay(null);
+  syncRealtimeActiveItemByPlayback(true, true);
+  if (ytRtActiveIndex < 0) renderRealtimeSubtitleList();
 }
 
 function getYouTubePlayerResponse() {
@@ -4098,9 +3597,7 @@ function parseCaptionEventsFromVtt(vttText) {
     if (timelineIndex < 0) return;
     const timeline = lines[timelineIndex];
     const [startRaw, endRawWithMeta] = timeline.split('-->');
-    const endRaw = String(endRawWithMeta || '')
-      .split(/\s+/)[0]
-      .trim();
+    const endRaw = String(endRawWithMeta || '').trim().split(/\s+/)[0];
     const startMs = parseVttTimestampToMs(startRaw);
     const endMs = parseVttTimestampToMs(endRaw);
     if (!Number.isFinite(startMs) || startMs < 0) return;
@@ -4173,143 +3670,6 @@ function normalizeCaptionText(text) {
     .trim();
 }
 
-function countCaptionWords(text) {
-  return String(text || '')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length;
-}
-
-function hasSentenceEnding(text) {
-  return /[.!?。！？…]"?$/.test(String(text || '').trim());
-}
-
-function isLikelyStableCaptionSentence(text) {
-  const clean = normalizeCaptionText(text);
-  if (!clean) return false;
-  if (hasSentenceEnding(clean)) return true;
-  if (clean.length >= 28) return true;
-  if (countCaptionWords(clean) >= 6) return true;
-  return false;
-}
-
-function shouldMergeShortCaptionItem(current, next) {
-  if (!current || !next) return false;
-  const currentSource = normalizeCaptionText(current.source || '');
-  const nextSource = normalizeCaptionText(next.source || '');
-  if (!currentSource || !nextSource) return false;
-  const currentWords = countCaptionWords(currentSource);
-  const currentDuration = Math.max(
-    0,
-    Number(current.endTimeSeconds || current.videoTimeSeconds || 0) -
-      Number(current.videoTimeSeconds || 0)
-  );
-  const gapSeconds = Math.max(
-    0,
-    Number(next.videoTimeSeconds || 0) - Number(current.endTimeSeconds || current.videoTimeSeconds || 0)
-  );
-  const isShortSentence =
-    currentSource.length <= YT_RT_SHORT_SENTENCE_MAX_CHARS ||
-    currentWords <= YT_RT_SHORT_SENTENCE_MAX_WORDS ||
-    currentDuration <= YT_RT_SHORT_SENTENCE_MAX_DURATION_SECONDS;
-  const looksUnclosed = !hasSentenceEnding(currentSource);
-  if (!isShortSentence && !looksUnclosed) return false;
-  if (gapSeconds > YT_RT_SHORT_SENTENCE_MERGE_GAP_SECONDS) return false;
-  const mergedPreview = normalizeCaptionText(`${currentSource} ${nextSource}`);
-  if (mergedPreview.length > 120) return false;
-  return true;
-}
-
-function mergeShortCaptionItems(items) {
-  const normalizedItems = Array.isArray(items) ? items.filter(Boolean) : [];
-  if (!normalizedItems.length) return [];
-  const merged = [];
-  for (const item of normalizedItems) {
-    const source = normalizeCaptionText(item.source || '');
-    if (!source) continue;
-    const normalizedItem = {
-      ...item,
-      source,
-      mergedFromCount: Math.max(1, Number(item.mergedFromCount || 1))
-    };
-    const previous = merged[merged.length - 1] || null;
-    if (previous && shouldMergeShortCaptionItem(previous, normalizedItem)) {
-      previous.source = normalizeCaptionText(`${previous.source} ${normalizedItem.source}`);
-      previous.endTimeSeconds = Math.max(
-        Number(previous.endTimeSeconds || previous.videoTimeSeconds || 0),
-        Number(normalizedItem.endTimeSeconds || normalizedItem.videoTimeSeconds || 0)
-      );
-      previous.mergedFromCount += Math.max(1, Number(normalizedItem.mergedFromCount || 1));
-      continue;
-    }
-    merged.push(normalizedItem);
-  }
-  return merged;
-}
-
-function trimCaptionBoundaryOverlap(previousText, currentText) {
-  const prev = normalizeCaptionText(previousText);
-  const curr = normalizeCaptionText(currentText);
-  if (!prev || !curr || prev === curr) return curr;
-
-  const prevWords = prev.split(' ').filter(Boolean);
-  const currWords = curr.split(' ').filter(Boolean);
-  const maxWordOverlap = Math.min(prevWords.length, currWords.length, 10);
-  for (let size = maxWordOverlap; size >= 2; size -= 1) {
-    const prevTail = prevWords.slice(-size).join(' ').toLowerCase();
-    const currHead = currWords.slice(0, size).join(' ').toLowerCase();
-    if (prevTail === currHead) {
-      const trimmed = currWords.slice(size).join(' ').trim();
-      if (trimmed) return trimmed;
-    }
-  }
-
-  const maxCharOverlap = Math.min(prev.length, curr.length, 80);
-  for (let size = maxCharOverlap; size >= 12; size -= 1) {
-    const prevTail = prev.slice(-size).toLowerCase();
-    const currHead = curr.slice(0, size).toLowerCase();
-    if (prevTail !== currHead) continue;
-    const before = curr[size - 1] || '';
-    const after = curr[size] || '';
-    const boundaryLooksSafe =
-      /[\s,.;:!?)]/.test(before) || !after || /[\s,.;:!?('"’-]/.test(after);
-    if (!boundaryLooksSafe) continue;
-    const trimmed = curr.slice(size).trim();
-    if (trimmed) return trimmed;
-  }
-
-  return curr;
-}
-
-function dedupeRealtimeCaptionItems(items) {
-  const cleaned = [];
-  items.forEach((item) => {
-    if (!item) return;
-    const previous = cleaned[cleaned.length - 1] || null;
-    let source = normalizeCaptionText(item.source || '');
-    if (previous?.source) {
-      source = trimCaptionBoundaryOverlap(previous.source, source);
-    }
-    if (!source) return;
-    if (
-      previous &&
-      previous.source === source &&
-      Math.abs(Number(item.videoTimeSeconds || 0) - Number(previous.videoTimeSeconds || 0)) <= 1.5
-    ) {
-      previous.endTimeSeconds = Math.max(
-        Number(previous.endTimeSeconds || 0),
-        Number(item.endTimeSeconds || 0)
-      );
-      return;
-    }
-    cleaned.push({
-      ...item,
-      source
-    });
-  });
-  return mergeShortCaptionItems(cleaned).slice(0, YT_RT_MAX_ITEMS);
-}
-
 function decodeHtmlEntities(text) {
   const textarea = document.createElement('textarea');
   textarea.innerHTML = String(text || '');
@@ -4334,168 +3694,15 @@ function buildRealtimeItemsFromCaptionEvents(events, videoKey) {
     seen.add(dedupeKey);
 
     items.push({
-      id: `${videoKey}-${items.length + 1}`,
-      source,
-      translation: '',
-      videoTimeSeconds: start,
-      endTimeSeconds: start + duration,
-      mergedFromCount: 1,
-      createdAt: Date.now()
+      source, videoTimeSeconds: start, endTimeSeconds: start + duration, offsets: segmentOffsets(event)
     });
   });
-  return dedupeRealtimeCaptionItems(items);
-}
-
-async function ensureRealtimeTranslationCapability() {
-  if (ytRtCanTranslate !== null) return ytRtCanTranslate;
-  try {
-    const res = await safeSendMessageAsync({ type: 'deepseek-ready' });
-    ytRtCanTranslate = Boolean(res?.success && res?.ready);
-  } catch (_) {
-    // Do not permanently disable translation on transient readiness check failure.
-    ytRtCanTranslate = null;
-    return true;
-  }
-  return ytRtCanTranslate !== false;
-}
-
-async function requestRealtimeSentenceTranslation(sentence) {
-  try {
-    const res = await safeSendMessageAsync({
-      type: 'deepseek-translate-sentence',
-      payload: { sentence }
-    });
-    if (res?.success && res?.message) {
-      return String(res.message || '').trim();
-    }
-  } catch (_) {}
-  return '';
-}
-
-async function requestRealtimeBatchTranslation(sentences) {
-  const payload = Array.isArray(sentences)
-    ? sentences.map((item) => String(item || '').trim()).filter(Boolean)
-    : [];
-  if (!payload.length) return [];
-
-  const rpcBatchSize = Math.max(1, Number(YT_RT_BACKFILL_BATCH_RPC_SIZE) || 1);
-  const merged = [];
-  for (let i = 0; i < payload.length; i += rpcBatchSize) {
-    const chunk = payload.slice(i, i + rpcBatchSize);
-    try {
-      const res = await safeSendMessageAsync({
-        type: 'deepseek-translate-batch',
-        payload: { sentences: chunk }
-      });
-      const translations = Array.isArray(res?.translations)
-        ? res.translations.map((item) => String(item || '').trim())
-        : [];
-      if (translations.length !== chunk.length) {
-        return [];
-      }
-      merged.push(...translations);
-    } catch (_) {
-      return [];
-    }
-  }
-  return merged.length === payload.length ? merged : [];
-}
-
-async function requestRealtimeGroupedTranslation(sentences) {
-  const payload = Array.isArray(sentences)
-    ? sentences.map((item) => String(item || '').trim()).filter(Boolean)
-    : [];
-  if (!payload.length) return [];
-  try {
-    const res = await safeSendMessageAsync({
-      type: 'deepseek-translate-grouped',
-      payload: { segments: payload }
-    });
-    const translations = Array.isArray(res?.translations)
-      ? res.translations.map((item) => String(item || '').trim())
-      : [];
-    if (translations.length === payload.length) {
-      return translations;
-    }
-  } catch (_) {}
-  return [];
-}
-
-function syncRealtimeActiveItemByPlayback(shouldScroll = true) {
-  if (!ytRtItems.length) return;
-  const seconds = getCurrentVideoTimeSeconds();
-  if (!Number.isFinite(seconds) || seconds < 0) return;
-  const prevSeconds = ytRtLastPlaybackSeconds;
-  ytRtLastPlaybackSeconds = seconds;
-  const isSeekJump =
-    Number.isFinite(prevSeconds) && Math.abs(seconds - prevSeconds) > YT_RT_SEEK_JUMP_SECONDS;
-  const index = findRealtimeItemIndexByTime(seconds);
-  if (index < 0 || index >= ytRtItems.length) return;
-  if (index === ytRtActiveIndex && ytRtItems[index]?.id === ytRtActiveItemId) {
-    if (isSeekJump) {
-      triggerActiveSentenceTranslation(ytRtTranscriptLoadedVideoKey, index, { isSeek: true });
-    }
-    return;
-  }
-
-  ytRtActiveIndex = index;
-  ytRtActiveItemId = ytRtItems[index]?.id || '';
-  ytRtOverlayPendingItemId = ytRtActiveItemId;
-  renderRealtimeSubtitleOverlay(ytRtItems[index] || null);
-  updateRealtimeActiveRow(shouldScroll);
-  triggerActiveSentenceTranslation(ytRtTranscriptLoadedVideoKey, index, { isSeek: isSeekJump });
-}
-
-function findRealtimeItemIndexByTime(seconds) {
-  if (!ytRtItems.length) return -1;
-  let idx = Number.isInteger(ytRtActiveIndex) ? ytRtActiveIndex : -1;
-  if (idx < 0 || idx >= ytRtItems.length) {
-    idx = 0;
-  }
-  if (seconds < ytRtItems[idx].videoTimeSeconds) {
-    while (idx > 0 && seconds < ytRtItems[idx].videoTimeSeconds) {
-      idx -= 1;
-    }
-    return idx;
-  }
-  while (idx < ytRtItems.length - 1 && seconds >= ytRtItems[idx + 1].videoTimeSeconds) {
-    idx += 1;
-  }
-  return idx;
+  return sentenceTimeline(items, videoKey);
 }
 
 function setRealtimeActiveById(itemId, shouldScroll = true) {
-  if (!itemId) return;
-  const index = ytRtItems.findIndex((item) => item.id === itemId);
-  if (index < 0) return;
-  ytRtActiveIndex = index;
-  ytRtActiveItemId = itemId;
-  ytRtOverlayPendingItemId = ytRtActiveItemId;
-  renderRealtimeSubtitleOverlay(ytRtItems[index] || null);
-  updateRealtimeActiveRow(shouldScroll);
-  triggerActiveSentenceTranslation(ytRtTranscriptLoadedVideoKey, index, { isSeek: true });
-}
-
-function triggerActiveSentenceTranslation(videoKey, index, { isSeek = false } = {}) {
-  if (!ytRtEnabled) return;
-  if (!videoKey || videoKey !== ytRtTranscriptLoadedVideoKey) return;
-  if (!ytRtHasFullTimeline) return;
-  if (!Number.isInteger(index) || index < 0 || index >= ytRtItems.length) return;
-  ytRtHasDispatchedActiveOnce = true;
-  ensureImmediateTranslation(videoKey, index, {
-    reason: isSeek ? 'seek' : 'playback',
-    ignoreCooldown: Boolean(isSeek)
-  }).catch((err) => {
-    reportTranslateSkip(ytRtItems[index] || null, 'SKIP_CHUNK_NOT_READY', 'immediate', {
-      stage: 'ensure_immediate_exception',
-      message: normalizeExtensionError(err)
-    });
-  });
-  scheduleActiveTranslationWatchdog(videoKey, index);
-  schedulePrefetchLane(videoKey, isSeek ? 0 : 80, {
-    centerIndex: index,
-    isSeek
-  });
+  const index = ytRtItems.findIndex(item => item.id === itemId);
+  if (index >= 0) setPlaybackIndex(index, shouldScroll);
 }
 
 function updateRealtimeActiveRow(shouldScroll = false) {
@@ -4511,14 +3718,15 @@ function updateRealtimeActiveRow(shouldScroll = false) {
   if (!target) return;
   target.classList.add('is-active');
   if (isRightPanelShowTranslationEnabled()) {
-    const pendingRows = listEl.querySelectorAll('.yt-rt-item__translation.is-empty');
-    pendingRows.forEach((node) => {
-      const parent = node.closest('[data-yt-rt-item-id]');
-      const itemId = String(parent?.dataset?.ytRtItemId || '');
-      const isActivePending = Boolean(itemId && itemId === ytRtActiveItemId);
-      node.textContent = isActivePending ? '正在翻译该句' : '翻译中…';
-      node.classList.toggle('is-pending-active', isActivePending);
-    });
+    if (current && current !== target) {
+      const previous = current.querySelector('.yt-rt-item__translation.is-empty');
+      if (previous) { previous.textContent = ''; previous.classList.remove('is-pending-active'); }
+    }
+    const pending = target.querySelector('.yt-rt-item__translation.is-empty');
+    if (pending) {
+      pending.textContent = translationNotice || '正在翻译该句';
+      pending.classList.add('is-pending-active');
+    }
   }
   if (shouldScroll) {
     scrollActiveRowInList(listEl, target);
@@ -4551,671 +3759,10 @@ function updateRealtimeItemTranslation(itemId, translation) {
   const rowTranslation = listEl.querySelector(selector);
   if (!rowTranslation) return;
   const cleanTranslation = String(translation || '').trim();
-  const placeholder = itemId === ytRtActiveItemId ? '正在翻译该句' : '翻译中…';
+  const placeholder = itemId === ytRtActiveItemId ? '正在翻译该句' : '';
   rowTranslation.textContent = cleanTranslation || placeholder;
   rowTranslation.classList.toggle('is-empty', !cleanTranslation);
   rowTranslation.classList.toggle('is-pending-active', !cleanTranslation && itemId === ytRtActiveItemId);
-}
-
-function scheduleActiveTranslationWatchdog(videoKey, index, delayMs = YT_RT_ACTIVE_WATCHDOG_DELAY_MS) {
-  if (!ytRtEnabled) return;
-  if (!videoKey || videoKey !== ytRtTranscriptLoadedVideoKey) return;
-  if (!Number.isInteger(index) || index < 0 || index >= ytRtItems.length) return;
-  const item = ytRtItems[index];
-  if (!item) return;
-  const itemId = String(item.id || '').trim();
-  if (!itemId) return;
-  const watchdogKey = `${videoKey}:${itemId}:${index}`;
-  ytRtActiveWatchdogKey = watchdogKey;
-  clearTimeout(ytRtActiveWatchdogTimer);
-  ytRtActiveWatchdogTimer = window.setTimeout(() => {
-    if (ytRtActiveWatchdogKey !== watchdogKey) return;
-    if (!ytRtEnabled) return;
-    if (videoKey !== ytRtTranscriptLoadedVideoKey) return;
-    if (index !== ytRtActiveIndex) return;
-    const latest = ytRtItems[index];
-    if (!latest || String(latest.id || '') !== itemId) return;
-    const source = String(latest.source || '').trim();
-    if (!source) return;
-    if (String(latest.translation || '').trim()) return;
-    if (ytRtImmediateInflightByItem.has(itemId)) return;
-    reportTranslateSkip(latest, 'SKIP_CHUNK_NOT_READY', 'immediate', {
-      stage: 'watchdog_force_immediate'
-    });
-    ensureImmediateTranslation(videoKey, index, {
-      reason: 'watchdog',
-      ignoreCooldown: true,
-      force: true
-    }).catch(() => {});
-  }, Math.max(200, Number(delayMs) || YT_RT_ACTIVE_WATCHDOG_DELAY_MS));
-}
-
-function schedulePrefetchLane(videoKey, delayMs = 0, options = {}) {
-  if (!ytRtEnabled) return;
-  if (!videoKey || videoKey !== ytRtTranscriptLoadedVideoKey) return;
-  if (!ytRtItems.length) return;
-  const centerIndex = Number.isInteger(options?.centerIndex) ? options.centerIndex : ytRtActiveIndex;
-  clearTimeout(ytRtPrefetchTimer);
-  ytRtPrefetchTimer = window.setTimeout(() => {
-    runPrefetchLane(videoKey, {
-      centerIndex,
-      isSeek: options?.isSeek === true
-    }).catch(() => {});
-  }, Math.max(0, Number(delayMs) || 0));
-}
-
-function scheduleBackfillLane(videoKey, delayMs = YT_RT_BACKFILL_IDLE_DELAY_MS) {
-  if (!ytRtEnabled) return;
-  if (!videoKey || videoKey !== ytRtTranscriptLoadedVideoKey) return;
-  if (!ytRtHasFullTimeline || !ytRtItems.length) return;
-  if (isCurrentVideoPaused()) return;
-  clearTimeout(ytRtBackfillTimer);
-  ytRtBackfillTimer = window.setTimeout(() => {
-    runBackfillLane(videoKey).catch(() => {});
-  }, Math.max(0, Number(delayMs) || 0));
-}
-
-function buildTimelineEntry(index) {
-  const item = ytRtItems[index];
-  if (!item) return null;
-  const source = String(item.source || '').trim();
-  if (!source) return null;
-  return {
-    index,
-    id: item.id,
-    source,
-    start: Number(item.videoTimeSeconds || 0),
-    end: Number(item.endTimeSeconds || 0)
-  };
-}
-
-function buildPendingEntriesFromIndices(videoKey, indices, lane, { allowInflight = false, ignoreCooldown = false } = {}) {
-  const entries = [];
-  const seenSources = new Set();
-  indices.forEach((index) => {
-    const item = ytRtItems[index];
-    if (!item) return;
-    if (consumeCachedTranslation(videoKey, item, lane)) {
-      reportTranslateSkip(item, 'SKIP_CACHE_HIT', lane, { index });
-      return;
-    }
-    const source = String(item.source || '').trim();
-    if (!source) return;
-    if (seenSources.has(source)) {
-      reportTranslateSkip(item, 'SKIP_DUPLICATE', lane, { index, stage: 'pending_indices' });
-      return;
-    }
-    seenSources.add(source);
-    if (!allowInflight && ytRtTranslationInflight.has(source)) {
-      reportTranslateSkip(item, 'SKIP_IN_FLIGHT', lane, { index });
-      return;
-    }
-    if (!canRetryTimelineItem(item, lane, { ignoreCooldown })) {
-      reportTranslateSkip(item, 'SKIP_RATE_LIMIT', lane, { index, stage: 'retry_cooldown' });
-      return;
-    }
-    const entry = buildTimelineEntry(index);
-    if (entry) entries.push(entry);
-  });
-  return entries;
-}
-
-function buildTranslationGroups(entries, options = {}) {
-  if (!Array.isArray(entries) || !entries.length) return [];
-  const targetSegments = Math.max(1, Number(options.targetSegments || YT_RT_BACKFILL_GROUP_TARGET_SEGMENTS) || 1);
-  const maxSegments = Math.max(targetSegments, Number(options.maxSegments || targetSegments) || targetSegments);
-  const maxChars = Math.max(200, Number(options.maxChars || YT_RT_BACKFILL_GROUP_MAX_CHARS) || 200);
-  const maxGapSeconds = Math.max(0.2, Number(options.maxGapSeconds || YT_RT_BACKFILL_GROUP_MAX_GAP_SECONDS) || 0.2);
-  const groups = [];
-  let current = [];
-  let currentChars = 0;
-
-  const pushCurrent = () => {
-    if (current.length) groups.push(current);
-    current = [];
-    currentChars = 0;
-  };
-
-  for (const entry of entries) {
-    const source = String(entry?.source || '').trim();
-    if (!source) continue;
-    const previous = current[current.length - 1] || null;
-    const gapSeconds = previous ? Math.max(0, Number(entry.start || 0) - Number(previous.end || previous.start || 0)) : 0;
-    const wouldExceedChars = current.length > 0 && currentChars + source.length > maxChars;
-    const wouldExceedSegments = current.length >= maxSegments;
-    const wouldBreakGap = current.length > 0 && gapSeconds > maxGapSeconds;
-    const reachedTarget = current.length >= targetSegments;
-    if (wouldExceedChars || wouldExceedSegments || wouldBreakGap || reachedTarget) {
-      pushCurrent();
-    }
-    current.push(entry);
-    currentChars += source.length;
-  }
-
-  pushCurrent();
-  return groups;
-}
-
-function buildFixedTranslatePayload(entries, fixedSize = YT_RT_TRANSLATE_RPC_FIXED_SIZE) {
-  const normalizedEntries = Array.isArray(entries)
-    ? entries.filter((entry) => entry && String(entry.source || '').trim())
-    : [];
-  if (!normalizedEntries.length) {
-    return { sources: [], targetCount: 0 };
-  }
-
-  const sources = normalizedEntries.map((entry) => String(entry.source || '').trim()).filter(Boolean);
-  const targetCount = sources.length;
-
-  return { sources, targetCount };
-}
-
-function buildFixedChunkIndices(centerIndex, fixedSize = YT_RT_TRANSLATE_RPC_FIXED_SIZE) {
-  if (!Number.isInteger(centerIndex) || centerIndex < 0 || centerIndex >= ytRtItems.length) return [];
-  const size = Math.max(1, Number(fixedSize) || 1);
-  const chunkStart = Math.floor(centerIndex / size) * size;
-  const chunkEnd = Math.min(ytRtItems.length - 1, chunkStart + size - 1);
-  const indices = [];
-  for (let index = chunkStart; index <= chunkEnd; index += 1) {
-    indices.push(index);
-  }
-  return indices;
-}
-
-function getFixedChunkStart(centerIndex, fixedSize = YT_RT_TRANSLATE_RPC_FIXED_SIZE) {
-  if (!Number.isInteger(centerIndex) || centerIndex < 0 || centerIndex >= ytRtItems.length) return -1;
-  const size = Math.max(1, Number(fixedSize) || 1);
-  return Math.floor(centerIndex / size) * size;
-}
-
-function getIndexOffsetWithinFixedChunk(index, fixedSize = YT_RT_TRANSLATE_RPC_FIXED_SIZE) {
-  const chunkStart = getFixedChunkStart(index, fixedSize);
-  if (chunkStart < 0) return -1;
-  return index - chunkStart;
-}
-
-function shouldPrefetchNextFixedChunk(centerIndex, { isSeek = false } = {}) {
-  if (isSeek) return true;
-  const offset = getIndexOffsetWithinFixedChunk(centerIndex);
-  return offset >= Math.max(0, Number(YT_RT_NEXT_CHUNK_PREFETCH_TRIGGER_OFFSET) || 0);
-}
-
-function buildNextFixedChunkIndices(centerIndex, fixedSize = YT_RT_TRANSLATE_RPC_FIXED_SIZE) {
-  const size = Math.max(1, Number(fixedSize) || 1);
-  const currentChunkStart = getFixedChunkStart(centerIndex, size);
-  if (currentChunkStart < 0) return [];
-  const nextChunkStart = currentChunkStart + size;
-  if (nextChunkStart >= ytRtItems.length) return [];
-  const nextChunkEnd = Math.min(ytRtItems.length - 1, nextChunkStart + size - 1);
-  const indices = [];
-  for (let index = nextChunkStart; index <= nextChunkEnd; index += 1) {
-    indices.push(index);
-  }
-  return indices;
-}
-
-function getFixedChunkKey(videoKey, entries, fixedSize = YT_RT_TRANSLATE_RPC_FIXED_SIZE) {
-  if (!videoKey || !Array.isArray(entries) || !entries.length) return '';
-  const size = Math.max(1, Number(fixedSize) || 1);
-  const firstIndex = Number(entries[0]?.index);
-  if (!Number.isInteger(firstIndex) || firstIndex < 0) return '';
-  const chunkStart = Math.floor(firstIndex / size) * size;
-  return `${videoKey}:${chunkStart}:${size}`;
-}
-
-async function runPrefetchLane(videoKey, { centerIndex = -1, isSeek = false } = {}) {
-  if (ytRtPrefetchLaneInFlight) return;
-  if (!videoKey || videoKey !== ytRtTranscriptLoadedVideoKey) return;
-  if (!ytRtItems.length) return;
-  const resolvedCenter = Number.isInteger(centerIndex) && centerIndex >= 0 ? centerIndex : ytRtActiveIndex;
-  if (!Number.isInteger(resolvedCenter) || resolvedCenter < 0 || resolvedCenter >= ytRtItems.length) return;
-
-  ytRtMetrics.prefetchBufferSeconds = getTranslatedBufferSeconds(resolvedCenter);
-  ytRtMetrics.updatedAt = Date.now();
-  if (!shouldPrefetchNextFixedChunk(resolvedCenter, { isSeek })) {
-    return;
-  }
-
-  const indices = buildNextFixedChunkIndices(resolvedCenter);
-  const entries = buildPendingEntriesFromIndices(videoKey, indices, 'prefetch');
-  if (!entries.length) {
-    if (ytRtMetrics.prefetchBufferSeconds >= Math.max(6, YT_RT_PREFETCH_BUFFER_AHEAD_SECONDS - 2)) {
-      scheduleBackfillLane(videoKey, YT_RT_BACKFILL_IDLE_DELAY_MS);
-    }
-    return;
-  }
-
-  ytRtPrefetchLaneInFlight = true;
-  updateRealtimeInflightMetrics();
-  try {
-    const groups = buildTranslationGroups(entries, {
-      targetSegments: Math.max(1, Number(YT_RT_TRANSLATE_RPC_FIXED_SIZE) || 1),
-      maxSegments: Math.max(1, Number(YT_RT_TRANSLATE_RPC_FIXED_SIZE) || 1),
-      maxChars: YT_RT_PREFETCH_MAX_GROUP_CHARS,
-      maxGapSeconds: 2.6
-    });
-    for (const group of groups) {
-      if (videoKey !== ytRtTranscriptLoadedVideoKey) return;
-      await translateEntryGroup(videoKey, group, {
-        timeoutMs: Math.min(YT_RT_ACTIVE_GROUP_TIMEOUT_MS, 4200),
-        allowBatchFallback: true,
-        lane: 'prefetch',
-        batchMode: 'fixed'
-      });
-      if (ytRtMetrics.prefetchBufferSeconds >= YT_RT_PREFETCH_BUFFER_AHEAD_SECONDS) {
-        break;
-      }
-    }
-  } finally {
-    ytRtPrefetchLaneInFlight = false;
-    ytRtMetrics.prefetchBufferSeconds = getTranslatedBufferSeconds(resolvedCenter);
-    updateRealtimeInflightMetrics();
-    if (videoKey === ytRtTranscriptLoadedVideoKey && hasUntranslatedTimelineItems()) {
-      if (shouldPrefetchNextFixedChunk(ytRtActiveIndex, { isSeek: false })) {
-        schedulePrefetchLane(videoKey, 220, { centerIndex: ytRtActiveIndex, isSeek: false });
-      } else {
-        scheduleBackfillLane(videoKey, 400);
-      }
-    }
-  }
-}
-
-async function runBackfillLane(videoKey) {
-  if (ytRtBackfillInFlight) return;
-  if (!ytRtHasFullTimeline || !ytRtItems.length) return;
-  if (videoKey !== ytRtTranscriptLoadedVideoKey) return;
-  if (isCurrentVideoPaused()) return;
-  if (ytRtImmediateLaneInFlight || ytRtPrefetchLaneInFlight) {
-    scheduleBackfillLane(videoKey, 600);
-    return;
-  }
-  const activeIndex = Number.isInteger(ytRtActiveIndex) ? ytRtActiveIndex : 0;
-  ytRtMetrics.prefetchBufferSeconds = getTranslatedBufferSeconds(activeIndex);
-  if (ytRtMetrics.prefetchBufferSeconds < Math.max(6, YT_RT_PREFETCH_BUFFER_AHEAD_SECONDS - 2)) {
-    schedulePrefetchLane(videoKey, 120, { centerIndex: activeIndex });
-    return;
-  }
-
-  const fixedBatchSize = Math.max(1, Number(YT_RT_TRANSLATE_RPC_FIXED_SIZE) || 1);
-  let targetLimit = Math.max(1, Number(YT_RT_BACKFILL_STEP_BATCH) || fixedBatchSize);
-  if (isBackfillTimesliceEnabled()) {
-    const grantedBatches = consumeBackfillTimesliceBatches(1);
-    if (grantedBatches <= 0) {
-      reportTranslateSkip({ id: 'backfill-timeslice' }, 'SKIP_RATE_LIMIT', 'backfill', {
-        stage: 'timeslice_budget_empty'
-      });
-      scheduleBackfillLane(videoKey, Math.max(YT_RT_BACKFILL_IDLE_DELAY_MS, Math.floor(YT_RT_BACKFILL_TIMESLICE_INTERVAL_MS / 2)));
-      return;
-    }
-    targetLimit = grantedBatches * fixedBatchSize;
-  }
-
-  const targets = collectBackfillTargets(targetLimit, activeIndex);
-  if (!targets.length) return;
-  const entries = buildPendingEntriesFromIndices(videoKey, targets, 'backfill');
-  if (!entries.length) return;
-
-  ytRtBackfillInFlight = true;
-  updateRealtimeInflightMetrics();
-  try {
-    const groups = buildTranslationGroups(entries, {
-      targetSegments: Math.max(1, Number(YT_RT_TRANSLATE_RPC_FIXED_SIZE) || 1),
-      maxSegments: Math.max(1, Number(YT_RT_TRANSLATE_RPC_FIXED_SIZE) || 1),
-      maxChars: YT_RT_BACKFILL_GROUP_MAX_CHARS,
-      maxGapSeconds: YT_RT_BACKFILL_GROUP_MAX_GAP_SECONDS
-    });
-    for (const group of groups) {
-      if (videoKey !== ytRtTranscriptLoadedVideoKey) return;
-      await translateEntryGroup(videoKey, group, {
-        timeoutMs: YT_RT_BACKFILL_BATCH_TIMEOUT_MS,
-        allowBatchFallback: true,
-        lane: 'backfill',
-        batchMode: 'fixed'
-      });
-    }
-  } finally {
-    ytRtBackfillInFlight = false;
-    updateRealtimeInflightMetrics();
-    if (videoKey === ytRtTranscriptLoadedVideoKey && hasUntranslatedTimelineItems()) {
-      scheduleBackfillLane(videoKey, YT_RT_BACKFILL_IDLE_DELAY_MS);
-    }
-  }
-}
-
-function markEntriesFailed(entries, lane = 'backfill') {
-  for (const entry of entries) {
-    const item = ytRtItems[Number(entry?.index)];
-    if (!item || String(item.id || '') !== String(entry?.id || '')) continue;
-    markTimelineItemFailed(item, lane);
-  }
-}
-
-async function translateEntryGroup(
-  videoKey,
-  entries,
-  {
-    timeoutMs = YT_RT_BACKFILL_BATCH_TIMEOUT_MS,
-    allowBatchFallback = false,
-    lane = 'backfill',
-    batchMode = 'adaptive',
-    adaptiveBatchSize = YT_RT_TRANSLATE_RPC_FIXED_SIZE
-  } = {}
-) {
-  if (!videoKey || videoKey !== ytRtTranscriptLoadedVideoKey) return false;
-  if (!Array.isArray(entries) || !entries.length) return false;
-
-  const dedupedEntries = [];
-  const seenSources = new Set();
-  entries.forEach((entry) => {
-    const source = String(entry?.source || '').trim();
-    if (!source) return;
-    if (seenSources.has(source)) {
-      reportTranslateSkip(entry, 'SKIP_DUPLICATE', lane, {
-        stage: 'translate_group_dedupe'
-      });
-      return;
-    }
-    seenSources.add(source);
-    dedupedEntries.push(entry);
-  });
-  if (!dedupedEntries.length) return true;
-
-  const fixedSize = Math.max(1, Number(YT_RT_TRANSLATE_RPC_FIXED_SIZE) || 1);
-  const effectiveMode = String(batchMode || '').toLowerCase() === 'fixed' ? 'fixed' : 'adaptive';
-  const fixedChunkKey = effectiveMode === 'fixed' ? getFixedChunkKey(videoKey, dedupedEntries, fixedSize) : '';
-  if (fixedChunkKey) {
-    const existingChunkTask = ytRtFixedChunkInflight.get(fixedChunkKey);
-    if (existingChunkTask) {
-      await existingChunkTask;
-      return true;
-    }
-    const lastAt = Number(ytRtFixedChunkLastRequestAt.get(fixedChunkKey) || 0);
-    if (lastAt > 0 && Date.now() - lastAt < 900) {
-      reportTranslateSkipBatch(dedupedEntries, 'SKIP_IN_FLIGHT', lane, {
-        stage: 'fixed_chunk_recently_requested',
-        chunkKey: fixedChunkKey
-      });
-      return true;
-    }
-  }
-
-  const runTask = async () => {
-    let resolveInflight = null;
-    const inflightMarker = new Promise((resolve) => {
-      resolveInflight = resolve;
-    });
-    const inflightSources = new Set();
-    for (const entry of dedupedEntries) {
-      if (!entry?.source || inflightSources.has(entry.source)) continue;
-      ytRtTranslationInflight.set(entry.source, inflightMarker);
-      inflightSources.add(entry.source);
-      const item = ytRtItems[Number(entry.index)];
-      if (item && String(item.id || '') === String(entry.id || '')) {
-        setTimelineTranslationState(item.id, {
-          status: lane === 'prefetch' ? 'inflight_prefetch' : lane === 'immediate' ? 'inflight_immediate' : 'inflight_backfill',
-          lane,
-          requestedAt: Date.now()
-        });
-      }
-    }
-
-    try {
-      const sortedEntries = [...dedupedEntries].sort((a, b) => Number(a?.index || 0) - Number(b?.index || 0));
-    let allSucceeded = true;
-    const groups =
-      effectiveMode === 'fixed'
-        ? buildTranslationGroups(sortedEntries, {
-            targetSegments: fixedSize,
-            maxSegments: fixedSize,
-            maxChars: YT_RT_BACKFILL_GROUP_MAX_CHARS,
-            maxGapSeconds: YT_RT_BACKFILL_GROUP_MAX_GAP_SECONDS
-          })
-        : chunkArray(sortedEntries, Math.min(5, Math.max(1, Number(adaptiveBatchSize) || 1)));
-
-    for (const chunkEntries of groups) {
-      const payload =
-        effectiveMode === 'fixed'
-          ? buildFixedTranslatePayload(chunkEntries, fixedSize)
-          : {
-              sources: chunkEntries.map((entry) => String(entry?.source || '').trim()).filter(Boolean),
-              targetCount: chunkEntries.length
-            };
-      const sources = payload.sources;
-      if (!sources.length) {
-        reportTranslateSkipBatch(chunkEntries, 'SKIP_NOT_ENOUGH_TO_BUILD_PAYLOAD', lane, {
-          stage: `${effectiveMode}_empty_sources`
-        });
-        markEntriesFailed(chunkEntries, lane);
-        allSucceeded = false;
-        continue;
-      }
-
-      reportTranslateDispatch(lane, sources, {
-        mode: effectiveMode,
-        timeoutMs,
-        groupSize: chunkEntries.length,
-        fixedSize: effectiveMode === 'fixed' ? sources.length : undefined,
-        targetCount: payload.targetCount
-      });
-      let translations = await requestRealtimeGroupedTranslationWithTimeout(sources, timeoutMs);
-      if (allowBatchFallback && translations.length !== sources.length) {
-        translations = await requestRealtimeBatchTranslationWithTimeout(sources, timeoutMs);
-      }
-      if (translations.length === sources.length) {
-        applyBackfillTranslations(
-          videoKey,
-          chunkEntries,
-          effectiveMode === 'fixed' ? translations.slice(0, payload.targetCount) : translations,
-          lane
-        );
-        continue;
-      }
-
-      markEntriesFailed(chunkEntries, lane);
-      allSucceeded = false;
-    }
-    return allSucceeded;
-    } finally {
-      if (resolveInflight) resolveInflight('');
-      for (const source of inflightSources) {
-        if (ytRtTranslationInflight.get(source) === inflightMarker) {
-          ytRtTranslationInflight.delete(source);
-        }
-      }
-    }
-  };
-
-  const task = runTask();
-  if (fixedChunkKey) {
-    ytRtFixedChunkLastRequestAt.set(fixedChunkKey, Date.now());
-    ytRtFixedChunkInflight.set(fixedChunkKey, task);
-  }
-  try {
-    return await task;
-  } finally {
-    if (fixedChunkKey && ytRtFixedChunkInflight.get(fixedChunkKey) === task) {
-      ytRtFixedChunkInflight.delete(fixedChunkKey);
-    }
-  }
-}
-
-function applyBackfillTranslations(videoKey, entries, translations, lane = 'backfill') {
-  for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i];
-    const translated = String(translations[i] || '').trim();
-    if (videoKey !== ytRtTranscriptLoadedVideoKey) return;
-    const item = ytRtItems[entry.index];
-    if (!item || item.id !== entry.id) continue;
-    if (!translated) {
-      markTimelineItemFailed(item, lane);
-      continue;
-    }
-    if (String(item.translation || '').trim()) continue;
-    applyTimelineTranslationToItem(videoKey, item, translated, lane);
-    if (lane === 'immediate') {
-      ytRtMetrics.activeResolveMs = Math.max(
-        0,
-        Date.now() - Number(getTimelineTranslationState(item.id)?.requestedAt || Date.now())
-      );
-      ytRtMetrics.activeHitLane = 'immediate';
-      ytRtMetrics.updatedAt = Date.now();
-    }
-  }
-}
-
-function collectBackfillTargets(maxCount = YT_RT_BACKFILL_STEP_BATCH, activeIndex = -1) {
-  const total = ytRtItems.length;
-  if (!total) return [];
-  const targets = [];
-  let cursor = Number.isInteger(ytRtBackfillCursor) ? ytRtBackfillCursor : 0;
-  cursor = ((cursor % total) + total) % total;
-
-  const limit = Math.max(1, Number(maxCount) || 1);
-  for (let step = 0; step < total && targets.length < limit; step += 1) {
-    const index = (cursor + step) % total;
-    if (index === activeIndex) continue;
-    const item = ytRtItems[index];
-    if (!item || item.translation) continue;
-    const source = String(item.source || '').trim();
-    if (!source) continue;
-    const activeItem = Number.isInteger(activeIndex) ? ytRtItems[activeIndex] : null;
-    if (activeItem && Number(item.videoTimeSeconds || 0) >= Number(activeItem.videoTimeSeconds || 0)) {
-      continue;
-    }
-    if (ytRtTranslationInflight.has(source)) continue;
-    if (!canRetryTimelineItem(item, 'backfill')) continue;
-    targets.push(index);
-  }
-
-  ytRtBackfillCursor = (cursor + Math.max(1, targets.length || limit)) % total;
-  return targets;
-}
-
-function hasUntranslatedTimelineItems() {
-  return ytRtItems.some((item) => item && !String(item.translation || '').trim());
-}
-
-function chunkArray(items, chunkSize) {
-  const size = Math.max(1, Number(chunkSize) || 1);
-  const chunks = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
-  }
-  return chunks;
-}
-
-async function ensureImmediateTranslation(
-  videoKey,
-  index,
-  { reason = 'playback', ignoreCooldown = false, force = false } = {}
-) {
-  const item = ytRtItems[index];
-  if (!item) return false;
-  if (videoKey !== ytRtTranscriptLoadedVideoKey) return false;
-  if (consumeCachedTranslation(videoKey, item, 'immediate')) {
-    ytRtMetrics.activeHitLane = 'cache';
-    ytRtMetrics.updatedAt = Date.now();
-    return true;
-  }
-  if (!canRetryTimelineItem(item, 'immediate', { ignoreCooldown: ignoreCooldown || force })) {
-    reportTranslateSkip(item, 'SKIP_RATE_LIMIT', 'immediate', {
-      stage: 'immediate_retry_cooldown',
-      reason
-    });
-    return false;
-  }
-
-  const itemId = String(item.id || '').trim();
-  if (!itemId) return false;
-  const existing = ytRtImmediateInflightByItem.get(itemId);
-  if (existing) return existing;
-
-  const requestedAt = Date.now();
-  ytRtImmediateLaneInFlight = true;
-  updateRealtimeInflightMetrics();
-  ytRtMetrics.activeLatencyMs = Math.max(0, requestedAt - Number(item.createdAt || requestedAt));
-  ytRtMetrics.activeHitLane = 'immediate';
-  ytRtMetrics.updatedAt = requestedAt;
-  setTimelineTranslationState(itemId, {
-    status: 'inflight_immediate',
-    lane: 'immediate',
-    requestedAt,
-    resolvedAt: 0
-  });
-
-  const task = (async () => {
-    const fixedChunkIndices = buildFixedChunkIndices(index);
-    const fixedChunkEntries = buildPendingEntriesFromIndices(videoKey, fixedChunkIndices, 'immediate', {
-      allowInflight: true,
-      ignoreCooldown: true
-    });
-    if (fixedChunkEntries.length) {
-      const groupedOk = await translateEntryGroup(videoKey, fixedChunkEntries, {
-        timeoutMs: Math.max(YT_RT_IMMEDIATE_TIMEOUT_MS, 2200),
-        allowBatchFallback: true,
-        lane: 'immediate',
-        batchMode: 'fixed'
-      });
-      const refreshedItem = ytRtItems[index];
-      if (groupedOk && String(refreshedItem?.translation || '').trim()) {
-        return true;
-      }
-    }
-    markTimelineItemFailed(item, 'immediate');
-    if (item.id === ytRtActiveItemId) {
-      renderRealtimeSubtitleOverlay(item);
-    }
-    return false;
-  })().finally(() => {
-    ytRtImmediateInflightByItem.delete(itemId);
-    ytRtImmediateLaneInFlight = ytRtImmediateInflightByItem.size > 0;
-    updateRealtimeInflightMetrics();
-  });
-
-  ytRtImmediateInflightByItem.set(itemId, task);
-  return task;
-}
-
-async function requestRealtimeBatchTranslationWithTimeout(sentences, timeoutMs) {
-  const payload = Array.isArray(sentences)
-    ? sentences.map((item) => String(item || '').trim()).filter(Boolean)
-    : [];
-  if (!payload.length) return [];
-  const timeout = Math.max(600, Number(timeoutMs) || 2400);
-  let timedOut = false;
-  const timeoutPromise = new Promise((resolve) => {
-    window.setTimeout(() => {
-      timedOut = true;
-      resolve([]);
-    }, timeout);
-  });
-  const translated = await Promise.race([
-    requestRealtimeBatchTranslation(payload),
-    timeoutPromise
-  ]);
-  if (timedOut) return [];
-  return Array.isArray(translated) ? translated.map((item) => String(item || '').trim()) : [];
-}
-
-async function requestRealtimeGroupedTranslationWithTimeout(sentences, timeoutMs) {
-  const payload = Array.isArray(sentences)
-    ? sentences.map((item) => String(item || '').trim()).filter(Boolean)
-    : [];
-  if (!payload.length) return [];
-  const timeout = Math.max(800, Number(timeoutMs) || 2800);
-  let timedOut = false;
-  const timeoutPromise = new Promise((resolve) => {
-    window.setTimeout(() => {
-      timedOut = true;
-      resolve([]);
-    }, timeout);
-  });
-  const translated = await Promise.race([
-    requestRealtimeGroupedTranslation(payload),
-    timeoutPromise
-  ]);
-  if (timedOut) return [];
-  return Array.isArray(translated) ? translated.map((item) => String(item || '').trim()) : [];
 }
 
 function loadRealtimeTranscript(forceReload = false) {
@@ -5231,16 +3778,19 @@ function loadRealtimeTranscript(forceReload = false) {
   }
 
   ytRtTranscriptLoadingVideoKey = videoKey;
-  ytRtLoadingPromise = ensureRealtimeTranscriptLoaded(isForceReload).finally(() => {
-    ytRtTranscriptLoadingVideoKey = '';
-    ytRtLoadingPromise = null;
+  const task = ensureRealtimeTranscriptLoaded(isForceReload).finally(() => {
+    if (task === ytRtLoadingPromise) {
+      ytRtTranscriptLoadingVideoKey = '';
+      ytRtLoadingPromise = null;
+    }
   });
-  return ytRtLoadingPromise;
+  ytRtLoadingPromise = task;
+  return task;
 }
 
 function resolveFullTranscriptRetryMs(status) {
   const normalized = String(status || '').toUpperCase();
-  if (normalized === 'NO_SUBTITLES' || normalized === 'UNSUPPORTED') {
+  if (['NO_SUBTITLES', 'UNSUPPORTED', 'LOGIN_REQUIRED'].includes(normalized)) {
     return YT_RT_FULL_TRANSCRIPT_RETRY_NO_SUB_MS;
   }
   if (normalized === 'HTML_RESPONSE') {
@@ -5260,23 +3810,37 @@ function kickoffFullTranscriptLoad(videoKey, { allowBridgeFallback = false } = {
   if (now < nextTryAt) {
     return;
   }
-  ytRtFullTranscriptTriedVideoKey = key;
   ytRtNextFullTranscriptTryAtByVideo.set(key, now + YT_RT_FULL_TRANSCRIPT_RETRY_MS);
-  if (!ytRtItems.length) {
-    ytRtStatusText = 'CC 已开启，正在加载全量字幕...';
+  if (!ytRtItems.length && !liveReader.hasDraft) {
+    ytRtStatusText = '正在读取字幕，若无字幕请开启 CC';
     renderRealtimeSubtitleList();
   }
 
+  const revision = playbackRevision;
+  if (!stopTranscript && location.pathname === '/watch') {
+    stopTranscript = watchTranscript(key, {
+      current: () => revision === playbackRevision && ytRtEnabled && !ytRtHasFullTimeline &&
+        key === getCurrentYouTubeVideoKey() && !document.querySelector('.html5-video-player.ad-showing'),
+      duration: () => getCurrentVideoElement()?.duration,
+      accept: items => applyLoadedRealtimeItems(key, items, '文字稿预译')
+    });
+  }
   const task = tryLoadFullTranscriptOnce(key, { allowBridgeFallback: Boolean(allowBridgeFallback) });
   const attached = ytRtFullTranscriptKickoffByVideo.get(key);
   if (attached === task) return;
   ytRtFullTranscriptKickoffByVideo.set(key, task);
   task
     .then((fullLoadResult) => {
+      if (revision !== playbackRevision || ytRtHasFullTimeline) return;
       const result = fullLoadResult || { loaded: false, status: 'FAILED' };
-      if (result.loaded) {
-        ytRtNextFullTranscriptTryAtByVideo.delete(key);
-        return;
+      if (result.status === 'LOGIN_REQUIRED') stopTranscript?.();
+      if (!ytRtItems.length && !liveReader.hasDraft) {
+        ytRtStatusText = result.status === 'LOGIN_REQUIRED'
+          ? '此视频需要登录 YouTube。登录后请重新加载 CC。'
+          : result.status === 'NO_SUBTITLES'
+            ? '未找到完整字幕，开启 CC 后可翻译实时字幕。'
+            : '未能读取完整字幕，正在等待实时 CC。';
+        renderRealtimeSubtitleList();
       }
       ytRtNextFullTranscriptTryAtByVideo.set(key, Date.now() + resolveFullTranscriptRetryMs(result.status));
     })
@@ -5290,52 +3854,63 @@ function kickoffFullTranscriptLoad(videoKey, { allowBridgeFallback = false } = {
 
 async function ensureRealtimeTranscriptLoaded(forceReload = false) {
   const videoKey = getCurrentYouTubeVideoKey();
-  if (!videoKey) return;
+  if (!videoKey || !ytRtEnabled) return;
   if (forceReload) {
+    ytRtRequestedVideoKey = videoKey;
+    resetTranslations();
+    setCaptionMode('');
     ytRtLastCaption = '';
-    ytRtFullTranscriptTriedVideoKey = '';
+    liveArchive.length = 0;
+    ytRtCaptionTrackCache.delete(videoKey);
+    ytCaptionLastTrack = null;
     ytRtHasFullTimeline = false;
-    ytRtHasDispatchedActiveOnce = false;
-    ytRtInitialActiveSkipRemaining = getRealtimeColdStartSkipCount();
+    ytRtItems = [];
+    setPlaybackIndex(-1, false);
+    renderRealtimeSubtitleList();
   }
-  if (isYouTubeAdPlaying()) {
-    ytRtStatusText = '广告播放中，广告结束后自动读取字幕...';
-    if (!ytRtItems.length) renderRealtimeSubtitleList();
+  const revision = playbackRevision;
+  if (document.querySelector('.html5-video-player.ad-showing')) {
+    setPlaybackIndex(-1, false);
     return;
   }
+  if (!ytRtHasFullTimeline && ytRtRequestedVideoKey !== videoKey && !isYouTubeCcEnabled() && !getCurrentYoutubeSubtitleText()) {
+    if (ytRtStatusText !== '开启 YouTube 字幕或点击「加载 CC」开始翻译') {
+      ytRtStatusText = '开启 YouTube 字幕或点击「加载 CC」开始翻译';
+      renderRealtimeSubtitleList();
+    }
+    return;
+  }
+  ytRtRequestedVideoKey = videoKey;
   ytRtTranscriptLoadedVideoKey = videoKey;
   await ensureRealtimeTranslationCapability();
-
-  if (isYouTubeCcEnabled() && !ytRtHasFullTimeline) {
-    kickoffFullTranscriptLoad(videoKey, {
-      allowBridgeFallback: Boolean(forceReload)
-    });
-  }
-
-  if (ytRtHasFullTimeline && ytRtItems.length) {
+  if (revision !== playbackRevision || videoKey !== getCurrentYouTubeVideoKey() || !ytRtEnabled) return;
+  if (ytRtHasFullTimeline) {
+    syncRealtimeActiveItemByPlayback();
     return;
   }
-
+  // Continue translating live CC while the full track is still loading.
+  kickoffFullTranscriptLoad(videoKey, { allowBridgeFallback: forceReload });
   const subtitleText = getCurrentYoutubeSubtitleText();
   if (!subtitleText) {
-    if (!ytRtItems.length) {
-      ytRtStatusText = '等待页面字幕流...（请先开启 CC）';
-      renderRealtimeSubtitleList();
+    if (ytRtLastCaption) {
+      ytRtLastCaption = '';
+      // YouTube briefly clears the DOM as it scrolls a line. Allow the
+      // replacement to arrive before treating a blank as a real pause.
+      if (liveReader.hasDraft) scheduleLiveFlush(650);
     }
     return;
   }
   if (subtitleText === ytRtLastCaption) return;
   ytRtLastCaption = subtitleText;
-  ytRtStatusText = '';
-  const currentTime = getCurrentVideoTimeSeconds();
-  pushRealtimeSourceOnlyItem(subtitleText, currentTime);
+  acceptLiveCaption(subtitleText, getCurrentVideoTimeSeconds());
 }
 
 function scheduleRealtimeSubtitleCapture() {
-  clearTimeout(ytRtDebounceTimer);
+  if (ytRtDebounceTimer || !ytRtEnabled || ytRtHasFullTimeline) return;
   ytRtDebounceTimer = window.setTimeout(() => {
+    ytRtDebounceTimer = 0;
     captureRealtimeSubtitleText();
-  }, YT_RT_DEBOUNCE_MS);
+  }, 60);
 }
 
 function captureRealtimeSubtitleText() {
@@ -5348,7 +3923,8 @@ function captureRealtimeSubtitleText() {
 }
 
 function getCurrentYoutubeSubtitleText() {
-  const captionRoots = document.querySelectorAll('.ytp-caption-segment');
+  const player = getCurrentVideoElement()?.closest('.html5-video-player');
+  const captionRoots = (player || document).querySelectorAll('.ytp-caption-segment');
   if (!captionRoots.length) return '';
   const parts = [];
   captionRoots.forEach((node) => {
@@ -5357,12 +3933,13 @@ function getCurrentYoutubeSubtitleText() {
     if (value) parts.push(value);
   });
   if (!parts.length) return '';
-  const merged = Array.from(new Set(parts)).join(' ');
+  const merged = parts.join(' ');
   return merged.replace(/\s+/g, ' ').trim();
 }
 
 function getCurrentVideoElement() {
-  return document.querySelector('video');
+  return document.querySelector('ytd-reel-video-renderer[is-active] video, #movie_player video.html5-main-video') ||
+    document.querySelector('video');
 }
 
 function getCurrentVideoTimeSeconds() {
@@ -5370,12 +3947,6 @@ function getCurrentVideoTimeSeconds() {
   if (!video) return -1;
   const currentTime = Number(video.currentTime);
   return Number.isFinite(currentTime) ? currentTime : -1;
-}
-
-function isCurrentVideoPaused() {
-  const video = getCurrentVideoElement();
-  if (!video) return false;
-  return Boolean(video.paused);
 }
 
 function isYouTubeCcEnabled() {
@@ -5412,9 +3983,13 @@ async function tryLoadFullTranscriptOnce(videoKey, options = {}) {
   if (existing) return existing;
 
   const allowBridgeFallback = options?.allowBridgeFallback === true;
+  const revision = playbackRevision;
+  const stale = () => revision !== playbackRevision || !ytRtEnabled || ytRtHasFullTimeline ||
+    key !== getCurrentYouTubeVideoKey();
   const loadingTask = (async () => {
     try {
       const track = await requestCaptionTrackFromBridge(key);
+      if (track?.status === 'LOGIN_REQUIRED') return { loaded: false, status: track.status };
       let fallbackUrl = '';
       if (!track?.baseUrl) {
         fallbackUrl = await findTimedtextUrlFromPerformanceWithRetry(key);
@@ -5423,14 +3998,16 @@ async function tryLoadFullTranscriptOnce(videoKey, options = {}) {
         return { loaded: false, status: 'NO_SUBTITLES' };
       }
 
-      const pageContext = await buildPageContextPayload(key, track, fallbackUrl);
+      if (stale()) return { loaded: false, status: 'STALE' };
+      const pageContext = await buildPageContextPayload(key, track, fallbackUrl, stale);
+      if (stale()) return { loaded: false, status: 'STALE' };
       const subtitleBundle = await requestSubtitleBundle(key, track, fallbackUrl, pageContext);
+      if (stale()) return { loaded: false, status: 'STALE' };
       const status = String(subtitleBundle?.status || '').toUpperCase();
       if (status === 'OK') {
         const items = mapSubtitleBundleToRealtimeItems(subtitleBundle, key);
         if (items.length) {
-          await applyLoadedRealtimeItems(key, items);
-          ytRtHasFullTimeline = true;
+          applyLoadedRealtimeItems(key, items);
           return { loaded: true, status: 'OK' };
         }
         return { loaded: false, status: 'PARSE_ERROR' };
@@ -5438,9 +4015,9 @@ async function tryLoadFullTranscriptOnce(videoKey, options = {}) {
 
       if (allowBridgeFallback && (status === 'HTML_RESPONSE' || status === 'NO_SUBTITLES')) {
         const fallbackItems = await tryLoadSubtitlesViaBridgeFallback(key, track, fallbackUrl);
+        if (stale()) return { loaded: false, status: 'STALE' };
         if (fallbackItems.length) {
-          await applyLoadedRealtimeItems(key, fallbackItems);
-          ytRtHasFullTimeline = true;
+          applyLoadedRealtimeItems(key, fallbackItems);
           return { loaded: true, status: 'OK' };
         }
       }
@@ -5469,7 +4046,7 @@ function seekVideoToItem(item) {
   if (!video) return;
   const seconds = Number(item?.videoTimeSeconds);
   if (!Number.isFinite(seconds) || seconds < 0) return;
-  const clamped = Math.max(0, seconds - YT_RT_SEEK_LEAD_SECONDS);
+  const clamped = Math.max(0, seconds);
   try {
     video.currentTime = clamped;
     const playPromise = video.play?.();
@@ -5481,57 +4058,14 @@ function seekVideoToItem(item) {
   }
 }
 
-function queueRealtimeTranslation(text, videoTimeSeconds = -1) {
-  const cleanText = String(text || '').trim();
-  if (!cleanText) return;
-  if (ytRtTranslationCache.has(cleanText)) {
-    pushRealtimeTranslationItem(cleanText, ytRtTranslationCache.get(cleanText), videoTimeSeconds);
-    return;
-  }
-  ytRtQueuedText = cleanText;
-  ytRtQueuedVideoTime = Number.isFinite(videoTimeSeconds) ? videoTimeSeconds : -1;
-  processRealtimeTranslationQueue();
-}
-
-function processRealtimeTranslationQueue() {
-  if (!ytRtEnabled) return;
-  if (ytRtRequestInFlight) return;
-  const sentence = String(ytRtQueuedText || '').trim();
-  const videoTimeSeconds = ytRtQueuedVideoTime;
-  if (!sentence) return;
-  ytRtQueuedText = '';
-  ytRtQueuedVideoTime = -1;
-  ytRtRequestInFlight = true;
-  safeSendMessage(
-    {
-      type: 'deepseek-translate-sentence',
-      payload: { sentence }
-    },
-    (res, err) => {
-      ytRtRequestInFlight = false;
-      if (err) {
-        ytRtStatusText = `翻译失败：${normalizeExtensionError(err)}`;
-        renderRealtimeSubtitleList();
-        showToast(normalizeExtensionError(err));
-      } else if (res?.success && res?.message) {
-        const translated = String(res.message || '').trim();
-        ytRtTranslationCache.set(sentence, translated);
-        if (ytRtTranslationCache.size > 120) {
-          const firstKey = ytRtTranslationCache.keys().next().value;
-          if (firstKey) ytRtTranslationCache.delete(firstKey);
-        }
-        ytRtStatusText = '';
-        pushRealtimeTranslationItem(sentence, translated, videoTimeSeconds);
-      } else {
-        ytRtStatusText = `翻译失败：${String(res?.message || '未知错误')}`;
-        renderRealtimeSubtitleList();
-        showToast(String(res?.message || '翻译失败'));
-      }
-      if (ytRtQueuedText) {
-        window.setTimeout(() => processRealtimeTranslationQueue(), 50);
-      }
-    }
-  );
+function readSubtitleDownload() {
+  const videoId = getCurrentYouTubeVideoKey();
+  const current = ytRtEnabled && videoId && videoId === ytRtTranscriptLoadedVideoKey;
+  return {
+    items: current ? (ytRtHasFullTimeline ? ytRtItems : liveArchive) : [],
+    videoId, live: !ytRtHasFullTimeline, canTranslate: ytRtCanTranslate,
+    title: document.querySelector('ytd-watch-metadata h1')?.textContent?.trim() || document.title || videoId
+  };
 }
 
 function ensureRealtimeSubtitleUi() {
@@ -5545,20 +4079,28 @@ function ensureRealtimeSubtitleUi() {
   const hasPanelScaffold =
     Boolean(panel.querySelector('[data-yt-rt-list]')) &&
     Boolean(panel.querySelector('[data-yt-rt-load-cc]')) &&
-    Boolean(panel.querySelector('[data-yt-rt-hide]'));
+    Boolean(panel.querySelector('[data-yt-rt-hide]')) &&
+    Boolean(panel.querySelector('#yt-rt-download'));
   if (!hasPanelScaffold) {
     panel.innerHTML = `
       <div class="yt-rt-panel__header">
         <span class="yt-rt-panel__title">实时翻译</span>
         <div class="yt-rt-panel__actions">
-          <button type="button" class="yt-rt-btn yt-rt-btn--ghost" data-yt-rt-load-cc>加载CC</button>
+          <button type="button" class="yt-rt-btn yt-rt-btn--ghost" data-yt-rt-load-cc>加载 CC</button>
+          <button type="button" class="yt-rt-btn" data-yt-download aria-expanded="false" aria-controls="yt-rt-download">下载字幕</button>
           <button type="button" class="yt-rt-btn yt-rt-btn--ghost" data-yt-rt-hide>隐藏</button>
         </div>
       </div>
+      <div id="yt-rt-download" hidden></div>
+      <div data-yt-status role="status"></div>
       <div class="yt-rt-panel__list" data-yt-rt-list></div>
     `;
+    subtitleDownload?.close();
+    subtitleDownload = mountSubtitleDownload(panel, readSubtitleDownload, translations, showToast);
+    setCaptionMode(captionMode);
   }
 
+  if (!ytRtEnabled) panel.classList.add('is-hidden');
   const loadCcBtn = panel.querySelector('[data-yt-rt-load-cc]');
   const hideBtn = panel.querySelector('[data-yt-rt-hide]');
   if (loadCcBtn && loadCcBtn.dataset.ytRtBound !== '1') {
@@ -5567,7 +4109,6 @@ function ensureRealtimeSubtitleUi() {
       if (loadCcBtn.disabled) return;
       setButtonLoading(loadCcBtn, true, '加载中...');
       try {
-        ytRtAutoCcTriedVideoKey = '';
         const ok = ensureYouTubeCcEnabled();
         if (!ok) {
           showToast('未找到 CC 按钮，请先进入视频页面');
@@ -5583,6 +4124,7 @@ function ensureRealtimeSubtitleUi() {
   if (hideBtn && hideBtn.dataset.ytRtBound !== '1') {
     hideBtn.dataset.ytRtBound = '1';
     hideBtn.addEventListener('click', () => {
+      subtitleDownload?.close();
       panel.classList.add('is-hidden');
       clearRealtimeWatchLayoutClasses(document.querySelector('ytd-watch-flexy'));
       const reopenBtn = document.getElementById(YT_RT_REOPEN_BTN_ID);
@@ -5672,158 +4214,61 @@ function ensureRealtimeSubtitleUi() {
       if (video && !video.paused) video.pause();
       const anchorRect =
         target instanceof HTMLElement ? target.getBoundingClientRect() : null;
-      startEcdictLookup(word, anchorRect);
+      startEcdictLookup(word, anchorRect, { anchorElement: target, item: ytRtItems[ytRtActiveIndex], offset: Number(target.dataset.offset) });
     });
   }
   syncRealtimeOverlayLayout();
 }
 
-function pushRealtimeTranslationItem(source, translation, videoTimeSeconds = -1) {
-  const cleanSource = String(source || '').trim();
-  const cleanTranslation = String(translation || '').trim();
-  if (!cleanSource || !cleanTranslation) return;
-  const canMergeWithLast =
-    ytRtItems.length &&
-    ytRtItems[ytRtItems.length - 1].source === cleanSource &&
-    Math.abs(
-      Number(ytRtItems[ytRtItems.length - 1].videoTimeSeconds || -1) -
-        Number(videoTimeSeconds || -1)
-    ) <= 1.5;
-  if (canMergeWithLast) {
-    ytRtItems[ytRtItems.length - 1].translation = cleanTranslation;
-    if (Number.isFinite(videoTimeSeconds) && videoTimeSeconds >= 0) {
-      ytRtItems[ytRtItems.length - 1].videoTimeSeconds = videoTimeSeconds;
-    }
-  } else {
-    ytRtItems.push({
-      id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      source: cleanSource,
-      translation: cleanTranslation,
-      videoTimeSeconds: Number.isFinite(videoTimeSeconds) ? videoTimeSeconds : -1,
-      createdAt: Date.now()
-    });
-    if (ytRtItems.length > YT_RT_MAX_ITEMS) {
-      ytRtItems = ytRtItems.slice(-YT_RT_MAX_ITEMS);
-    }
-  }
-  ytRtActiveItemId = ytRtItems[ytRtItems.length - 1]?.id || '';
-  renderRealtimeSubtitleList();
-  renderRealtimeSubtitleOverlay(ytRtItems[ytRtItems.length - 1]);
+function resetLiveCaptions() {
+  clearTimeout(liveTimer);
+  clearTimeout(liveReleaseTimer);
+  liveReader.reset();
+  ytRtLastCaption = '';
 }
 
-function pushRealtimeSourceOnlyItem(source, videoTimeSeconds = -1) {
-  let cleanSource = String(source || '').trim();
-  if (!cleanSource) return;
-  const lastItem = ytRtItems[ytRtItems.length - 1] || null;
-  const previousSource = String(lastItem?.source || '').trim();
-  const sourceTime = Number.isFinite(videoTimeSeconds) ? Number(videoTimeSeconds) : -1;
-  const previousTime = Number(lastItem?.videoTimeSeconds || -1);
-  const isIncrementalCaptionUpdate =
-    lastItem &&
-    previousSource &&
-    sourceTime >= 0 &&
-    previousTime >= 0 &&
-    Math.abs(sourceTime - previousTime) <= 2.2 &&
-    (cleanSource.startsWith(previousSource) ||
-      previousSource.startsWith(cleanSource) ||
-      normalizeCaptionText(cleanSource).includes(normalizeCaptionText(previousSource)));
+function holdLiveSentence(item) {
+  clearTimeout(liveReleaseTimer);
+  const duration = Math.max(3200, Math.min(8500, item.source.length * 55));
+  liveReleaseTimer = setTimeout(() => {
+    if (!ytRtHasFullTimeline && ytRtItems[ytRtActiveIndex] === item) setPlaybackIndex(-1, false);
+  }, duration);
+}
 
-  if (isIncrementalCaptionUpdate) {
-    lastItem.source = cleanSource;
-    lastItem.translation = '';
-    lastItem.videoTimeSeconds = sourceTime;
-    deleteTimelineTranslationState(lastItem.id);
-    setTimelineTranslationState(lastItem.id, {
-      status: 'idle',
-      translation: '',
-      lane: ''
-    });
-    if (lastItem.id === ytRtActiveItemId) {
-      renderRealtimeSubtitleOverlay(lastItem);
-    }
-    renderRealtimeSubtitleList();
-    updateRealtimeActiveRow(false);
-    return;
+function publishLiveSentences(sentences) {
+  if (!sentences.length || !ytRtEnabled || ytRtHasFullTimeline ||
+      ytRtTranscriptLoadedVideoKey !== getCurrentYouTubeVideoKey()) return;
+  for (const sentence of sentences) {
+    sentence.id = 'live-' + (++liveSequence);
+    liveArchive.push(sentence);
+    ytRtItems.push(sentence);
   }
+  if (ytRtItems.length > 200) ytRtItems.splice(0, ytRtItems.length - 200);
+  renderRealtimeSubtitleList(undefined, true);
+  setPlaybackIndex(ytRtItems.length - 1, true);
+  holdLiveSentence(ytRtItems.at(-1));
+  queueWindow(ytRtActiveIndex);
+}
 
-  if (lastItem && previousSource && !isLikelyStableCaptionSentence(previousSource)) {
-    lastItem.source = normalizeCaptionText(`${previousSource} ${cleanSource}`);
-    lastItem.translation = '';
-    if (sourceTime >= 0) {
-      lastItem.videoTimeSeconds = previousTime >= 0 ? previousTime : sourceTime;
-      lastItem.endTimeSeconds = sourceTime;
-    }
-    lastItem.mergedFromCount = Math.max(1, Number(lastItem.mergedFromCount || 1)) + 1;
-    deleteTimelineTranslationState(lastItem.id);
-    setTimelineTranslationState(lastItem.id, {
-      status: 'idle',
-      translation: '',
-      lane: ''
-    });
-    if (lastItem.id === ytRtActiveItemId) {
-      renderRealtimeSubtitleOverlay(lastItem);
-    }
-    renderRealtimeSubtitleList();
-    updateRealtimeActiveRow(false);
-    return;
-  }
+function scheduleLiveFlush(delay) {
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => publishLiveSentences(liveReader.flush()), delay);
+}
 
-  if (previousSource) {
-    cleanSource = trimCaptionBoundaryOverlap(previousSource, cleanSource);
-  }
-  if (!cleanSource) return;
-  const canMergeWithLast =
-    ytRtItems.length &&
-    ytRtItems[ytRtItems.length - 1].source === cleanSource &&
-    Math.abs(
-      Number(ytRtItems[ytRtItems.length - 1].videoTimeSeconds || -1) -
-        Number(videoTimeSeconds || -1)
-    ) <= 1.5;
-
-  if (canMergeWithLast) {
-    if (Number.isFinite(videoTimeSeconds) && videoTimeSeconds >= 0) {
-      ytRtItems[ytRtItems.length - 1].videoTimeSeconds = videoTimeSeconds;
+function acceptLiveCaption(source, seconds) {
+  const text = normalizeCaptionText(source);
+  if (!text || seconds < 0) return;
+  if (!captionMode) setCaptionMode('实时 CC');
+  clearTimeout(liveTimer);
+  const finished = liveReader.push({ source: text, videoTimeSeconds: seconds });
+  publishLiveSentences(finished);
+  if (liveReader.hasDraft) {
+    if (!ytRtItems.length && ytRtStatusText !== '正在整理第一句字幕…') {
+      ytRtStatusText = '正在整理第一句字幕…';
+      renderRealtimeSubtitleList();
     }
-  } else {
-    ytRtItems.push({
-      id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      source: cleanSource,
-      translation: '',
-      videoTimeSeconds: Number.isFinite(videoTimeSeconds) ? videoTimeSeconds : -1,
-      endTimeSeconds: Number.isFinite(videoTimeSeconds) ? videoTimeSeconds : -1,
-      mergedFromCount: 1,
-      createdAt: Date.now()
-    });
-    if (ytRtItems.length > YT_RT_MAX_ITEMS) {
-      ytRtItems = ytRtItems.slice(-YT_RT_MAX_ITEMS);
-    }
-    const created = ytRtItems[ytRtItems.length - 1];
-    if (created) {
-      setTimelineTranslationState(created.id, {
-        status: 'idle',
-        translation: '',
-        lane: ''
-      });
-    }
-  }
-
-  ytRtActiveItemId = ytRtItems[ytRtItems.length - 1]?.id || '';
-  renderRealtimeSubtitleList();
-  syncRealtimeActiveItemByPlayback(false);
-  if (ytRtActiveIndex < 0 && ytRtItems.length) {
-    const fallbackIndex = ytRtItems.length - 1;
-    ytRtActiveIndex = fallbackIndex;
-    ytRtActiveItemId = ytRtItems[fallbackIndex]?.id || '';
-    renderRealtimeSubtitleOverlay(ytRtItems[fallbackIndex] || null);
-    updateRealtimeActiveRow(false);
-    const videoKey = String(ytRtTranscriptLoadedVideoKey || getCurrentYouTubeVideoKey() || '').trim();
-    if (videoKey && ytRtHasFullTimeline) {
-      triggerActiveSentenceTranslation(videoKey, fallbackIndex, { isSeek: false });
-    }
-  }
-  const videoKey = String(ytRtTranscriptLoadedVideoKey || getCurrentYouTubeVideoKey() || '').trim();
-  if (videoKey && ytRtHasFullTimeline) {
-    schedulePrefetchLane(videoKey, 120, { centerIndex: ytRtActiveIndex });
+    const rate = getCurrentVideoElement()?.playbackRate || 1;
+    scheduleLiveFlush(Math.max(2200, 4200 / rate));
   }
 }
 
@@ -5832,7 +4277,7 @@ function renderRealtimeSubtitleOverlay(item) {
   if (!overlay) return;
   const sourceEl = overlay.querySelector('[data-yt-rt-source]');
   const translationEl = overlay.querySelector('[data-yt-rt-translation]');
-  if (!item) {
+  if (!ytRtEnabled || !item) {
     sourceEl.textContent = '';
     translationEl.textContent = '';
     overlay.classList.remove('is-active');
@@ -5847,18 +4292,30 @@ function renderRealtimeSubtitleOverlay(item) {
     translationEl.style.display = 'none';
     translationEl.classList.remove('is-loading');
   } else {
-    const pendingText = translation || '翻译中';
+    const pendingText = translation || item.error || translationNotice || '翻译中';
     translationEl.textContent = pendingText;
     translationEl.style.display = 'block';
     translationEl.classList.toggle('is-loading', !translation);
   }
   overlay.classList.add('is-active');
+  applyRealtimeOverlayPos();
 }
 
-function renderRealtimeSubtitleList() {
+function renderRealtimeSubtitleList(pageStart, appendLive = false) {
+  subtitleDownload?.refresh();
   const listEl = document.querySelector(`#${YT_RT_PANEL_ID} [data-yt-rt-list]`);
   if (!listEl) return;
-  listEl.innerHTML = '';
+  // Keep completed live rows in place so selection and scroll don't jump.
+  const rendered = new Set();
+  if (appendLive) {
+    const keep = new Set(ytRtItems.map(item => item.id));
+    for (const row of Array.from(listEl.children)) {
+      if (keep.has(row.dataset.ytRtItemId)) rendered.add(row.dataset.ytRtItemId);
+      else row.remove();
+    }
+  } else {
+    listEl.replaceChildren();
+  }
   if (!ytRtItems.length) {
     const empty = document.createElement('div');
     empty.className = 'yt-rt-empty';
@@ -5866,9 +4323,24 @@ function renderRealtimeSubtitleList() {
     listEl.appendChild(empty);
     return;
   }
-  const items = ytRtItems.slice();
+  // Limit mounted rows on multi-hour videos. The full timeline stays seekable.
+  const start = Math.max(0, Math.min(ytRtItems.length - 240, pageStart ?? (ytRtActiveIndex - 80)));
+  const items = ytRtItems.slice(start, start + 240);
+  function pageButton(text, offset) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'yt-rt-btn';
+    button.textContent = text;
+    button.addEventListener('click', () => {
+      renderRealtimeSubtitleList(offset);
+      listEl.scrollTop = offset < start ? listEl.scrollHeight : 0;
+    });
+    listEl.appendChild(button);
+  }
+  if (start > 0) pageButton('前面的字幕', start - 240);
   const showTranslation = isRightPanelShowTranslationEnabled();
   items.forEach((item) => {
+    if (rendered.has(item.id)) return;
     const row = document.createElement('article');
     row.className = 'yt-rt-item';
     row.dataset.ytRtItemId = item.id || '';
@@ -5900,7 +4372,7 @@ function renderRealtimeSubtitleList() {
       if (video && !video.paused) video.pause();
       const anchorRect =
         target instanceof HTMLElement ? target.getBoundingClientRect() : null;
-      startEcdictLookup(word, anchorRect, { preferLeft: true });
+      startEcdictLookup(word, anchorRect, { anchorElement: target, item, offset: Number(target.dataset.offset) });
     });
 
     row.addEventListener('click', (event) => {
@@ -5912,12 +4384,12 @@ function renderRealtimeSubtitleList() {
     row.appendChild(source);
     if (showTranslation) {
       const translation = document.createElement('div');
-      const translated = String(item.translation || '').trim();
+      const translated = String(item.translation || item.error || '').trim();
       translation.className = 'yt-rt-item__translation';
       if (translated) {
         translation.textContent = translated;
       } else {
-        translation.textContent = item.id === ytRtActiveItemId ? '正在翻译该句' : '翻译中…';
+        translation.textContent = item.id === ytRtActiveItemId ? '正在翻译该句' : '';
         translation.classList.add('is-empty');
         if (item.id === ytRtActiveItemId) {
           translation.classList.add('is-pending-active');
@@ -5927,59 +4399,20 @@ function renderRealtimeSubtitleList() {
     }
     listEl.appendChild(row);
   });
+  if (start + 240 < ytRtItems.length) pageButton('后面的字幕', start + 240);
 }
 
 function buildRealtimeSourceHtml(text) {
   const raw = String(text || '');
   if (!raw) return '';
-  return raw.replace(/[A-Za-z][A-Za-z'-]*/g, (word) => {
-    return `<span class="yt-rt-source-word" data-yt-word="${escapeAttr(word)}">${escapeHtml(word)}</span>`;
-  });
-}
-
-async function addRealtimeWordToAnki(word, item, button) {
-  const cleanWord = String(word || '').trim();
-  if (!cleanWord) return;
-  setButtonLoading(button, true, '...');
-  try {
-    const normalizedWord = await normalizeSelection(cleanWord);
-    const entry = await fetchEcdictEntry(normalizedWord);
-    if (!entry) {
-      showToast(`未找到词典释义：${normalizedWord}`);
-      setButtonLoading(button, false);
-      return;
-    }
-
-    safeSendMessage(
-      {
-        type: 'add-vocab-note',
-        payload: {
-          word: normalizedWord,
-          entry,
-          sentence: item?.source || '',
-          translation: item?.translation || '',
-          meaning: '',
-          sourceUrl: location.href,
-          sourceTitle: document.title
-        }
-      },
-      (res, err) => {
-        setButtonLoading(button, false);
-        if (err) {
-          showToast(normalizeExtensionError(err));
-          return;
-        }
-        if (res?.success) {
-          showToast(`已添加：${normalizedWord}`);
-        } else {
-          showToast(res?.message || '添加失败');
-        }
-      }
-    );
-  } catch (err) {
-    setButtonLoading(button, false);
-    showToast(normalizeExtensionError(err));
+  let cursor = 0, html = '';
+  for (const match of raw.matchAll(/[A-Za-z]+(?:['’‘-][A-Za-z]+)*/g)) {
+    const word = match[0];
+    html += escapeHtml(raw.slice(cursor, match.index));
+    html += `<span class="yt-rt-source-word" data-offset="${match.index}" data-yt-word="${escapeAttr(word)}">${escapeHtml(word)}</span>`;
+    cursor = match.index + word.length;
   }
+  return html + escapeHtml(raw.slice(cursor));
 }
 
 function escapeHtml(str = '') {
@@ -6039,4 +4472,6 @@ function enablePanelDrag(panel) {
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
   });
+}
+
 }

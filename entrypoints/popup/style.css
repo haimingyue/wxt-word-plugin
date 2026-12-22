@@ -176,6 +176,8 @@ body {
   transition: transform 0.18s ease;
 }
 
+.switch input:focus-visible + .switch__track { outline: 2px solid #a03d1d; outline-offset: 2px; }
+
 .switch input:checked + .switch__track {
   background: #ec4899;
 }
@@ -240,4 +242,26 @@ body {
   font-size: 13px;
   line-height: 1.45;
   color: #334155;
+}
+
+.page-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 2px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+#btn-retry-page {
+  flex: none;
+  margin-left: auto;
+  border: 0;
+  border-radius: 8px;
+  padding: 5px 10px;
+  color: #9d174d;
+  background: #fdf2f8;
+  cursor: pointer;
 }

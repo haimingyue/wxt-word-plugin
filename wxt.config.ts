@@ -3,22 +3,30 @@ import { defineConfig } from 'wxt';
 // See https://wxt.dev/api/config.html
 export default defineConfig({
   modules: ['@wxt-dev/module-vue'],
+  hooks: {
+    'build:publicAssets'(_, files) {
+      // The original backup includes a nested, unused second dictionary.
+      for (let i = files.length - 1; i >= 0; i--) {
+        if (files[i].relativeDest.startsWith('ecdict-index/ecdict-index/')) files.splice(i, 1);
+      }
+    }
+  },
   manifest: {
-    name: 'Anki Example Collector',
-    version: '0.1.0',
-    description: '在网页选词，确认句子后追加到 Anki 的 Example 字段，并附带来源。',
+    name: 'Book Club · 网页与字幕翻译',
+    version: '0.2.6',
+    description: '使用 Book Club 查词、翻译网页和 YouTube 字幕，支持 Anki 采集。',
     permissions: ['storage', 'contextMenus', 'scripting', 'activeTab'],
     host_permissions: [
       'http://127.0.0.1/*',
       'https://api.deepseek.com/*',
-      'http://47.120.34.161/*',
+      'https://books-club.cn/*',
       'https://youtube.com/*',
       'https://*.youtube.com/*',
       'https://youtube-nocookie.com/*',
       'https://*.youtube-nocookie.com/*'
     ],
     action: {
-      default_title: 'Anki Example Collector',
+      default_title: 'Book Club · 网页与字幕翻译',
       default_popup: 'popup.html'
     },
     options_page: 'options.html',
@@ -61,14 +69,6 @@ export default defineConfig({
           'https://youtube-nocookie.com/*',
           'https://*.youtube-nocookie.com/*'
         ]
-      }
-    ],
-    content_scripts: [
-      {
-        matches: ['<all_urls>'],
-        js: ['content.js'],
-        css: ['content.css'],
-        run_at: 'document_idle'
       }
     ]
   }

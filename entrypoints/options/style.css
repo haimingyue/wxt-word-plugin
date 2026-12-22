@@ -117,3 +117,10 @@ button:hover {
   font-size: 13px;
   color: #475569;
 }
+
+#credentials:not([hidden]), #direct:not([hidden]) { display: grid; gap: 10px; }
+.auth-actions { align-items: end; flex-wrap: wrap; }
+.check { flex-direction: row; align-items: center; }
+#captcha { height: 46px; padding: 0; background: #f8fafc; color: #1e40af; }
+#captcha img { height: 100%; max-width: 100%; }
+button:disabled { opacity: .65; cursor: wait; }

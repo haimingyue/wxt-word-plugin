@@ -3,15 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Extra Word</title>
+    <title>Book Club</title>
   </head>
   <body>
     <main class="popup">
       <section class="popup__hero">
         <div>
-          <div class="popup__eyebrow">Extra Word</div>
+          <div class="popup__eyebrow">Book Club</div>
           <h1 class="popup__title">网页翻译与划词释义</h1>
-          <p class="popup__desc">支持划词弹出释义，也可以一键翻译当前网站并恢复原文。</p>
+          <p class="popup__desc">在设置中登录 Book Club，用于句中释义、网页翻译和 YouTube 双语字幕。</p>
         </div>
         <button id="btn-options" class="ghost-btn" type="button">设置</button>
       </section>
@@ -24,8 +24,8 @@
 
         <label class="toggle-row" for="toggle-selection-meaning">
           <div class="toggle-row__content">
-            <div class="toggle-row__title">划词释义</div>
-            <div class="toggle-row__desc">开启后，选中英文单词会自动弹出释义框。</div>
+            <div class="toggle-row__title">划词与划句</div>
+            <div class="toggle-row__desc">选中英文单词查义，划选句子自动翻译。</div>
           </div>
           <span class="switch">
             <input id="toggle-selection-meaning" type="checkbox" />
@@ -34,10 +34,26 @@
           </span>
         </label>
 
+        <label class="toggle-row" for="toggle-paragraph-stars">
+          <div class="toggle-row__content">
+            <div class="toggle-row__title">段末翻译星标</div>
+            <div class="toggle-row__desc">点击小星星翻译本段，再点收起。</div>
+          </div>
+          <span class="switch">
+            <input id="toggle-paragraph-stars" type="checkbox" />
+            <span class="switch__track"></span>
+            <span class="switch__thumb"></span>
+          </span>
+        </label>
+
         <div class="primary-actions">
-          <button id="btn-translate-page" class="primary-btn" type="button">翻译当前网站</button>
+          <button id="btn-translate-page" class="primary-btn" type="button">翻译整页 · 中英对照</button>
         </div>
 
+        <div class="page-progress">
+          <span id="page-state" role="status">优先翻译当前屏幕，再继续翻译整页。</span>
+          <button type="button" id="btn-retry-page" hidden>重试</button>
+        </div>
         <div class="secondary-actions">
           <button id="btn-ping" class="soft-btn" type="button">测试 AnkiConnect</button>
         </div>
@@ -45,12 +61,8 @@
 
       <section class="popup__tips">
         <div class="tips__item">
-          <div class="tips__label">当前网站</div>
-          <div id="page-state" class="tips__value">未翻译</div>
-        </div>
-        <div class="tips__item">
-          <div class="tips__label">默认行为</div>
-          <div class="tips__value">选中单词自动释义，支持恢复原文</div>
+          <div class="tips__label">整页翻译</div>
+          <div class="tips__value">网页中的英文会分批发送给当前 AI 服务并使用额度。可随时停止并恢复原文。</div>
         </div>
       </section>
     </main>

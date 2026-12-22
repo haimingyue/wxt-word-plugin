@@ -1,0 +1,69 @@
+button.bc-paragraph-star[translate="no"] {
+  all: initial !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  width: 24px !important;
+  height: 1em !important;
+  margin-left: 3px !important;
+  vertical-align: middle !important;
+  font: inherit !important;
+  color: #8a7f73 !important;
+  cursor: pointer !important;
+  user-select: none !important;
+  border-radius: 4px !important;
+}
+button.bc-paragraph-star[translate="no"]::before {
+  content: "" !important;
+  display: block !important;
+  width: 10px !important;
+  height: 10px !important;
+  background: currentColor !important;
+  clip-path: polygon(50% 0,65% 35%,100% 50%,65% 65%,50% 100%,35% 65%,0 50%,35% 35%);
+}
+button.bc-paragraph-star[translate="no"]::after { content: none !important; }
+button.bc-paragraph-star[translate="no"]:is(:hover,:focus-visible,[aria-expanded="true"]) {
+  color: #aa461e !important;
+  background-color: #cf61221a !important;
+}
+button.bc-paragraph-star[translate="no"]:focus-visible {
+  outline: 2px solid #b74d27 !important;
+  outline-offset: 1px !important;
+}
+button.bc-paragraph-star[translate="no"][aria-busy="true"]::before {
+  clip-path: none;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  background: transparent !important;
+  animation: extra-word-page-translation-spin 900ms linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  button.bc-paragraph-star[translate="no"][aria-busy="true"]::before { animation: none; }
+}
+
+span.bc-paragraph-result[translate="no"] {
+  all: unset;
+  display: block !important;
+  box-sizing: border-box;
+  margin: .5em 0 .7em;
+  padding-left: .75em;
+  border-left: 2px solid #d78b5c;
+  font: normal .96em/1.7 system-ui, sans-serif;
+  text-transform: none;
+  white-space: pre-line;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+:has(> span.bc-paragraph-result[translate="no"]) { -webkit-line-clamp: unset !important; }
+span.bc-paragraph-result[translate="no"] > button {
+  all: unset;
+  font: 600 13px/1.5 system-ui, sans-serif;
+  cursor: pointer;
+  padding: 3px 9px;
+  margin-left: 6px;
+  background: #fbefda;
+  color: #8d401e;
+  border-radius: 99px;
+}
+span.bc-paragraph-result[translate="no"] > button:focus-visible { outline: 2px solid #b74d27; }

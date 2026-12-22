@@ -1,4 +1,8 @@
 // @ts-nocheck
+import { server } from '../../lib/bookClub';
+let captchaId = '';
+let captchaRevision = 0;
+const captchaButton = document.getElementById('captcha');
 const DEFAULT_CONFIG = {
   deck: '词根词缀记单词',
   model: '词根词缀记单词',
@@ -26,10 +30,6 @@ const DEFAULT_CONFIG = {
   vocabDetailField: 'detail',
   vocabAudioField: 'audio',
   vocabExampleField: 'example',
-  deepseekApiKey: '',
-  deepseekModel: 'deepseek-chat',
-  deepseekEndpoint: 'https://api.deepseek.com/v1/chat/completions',
-  backendBaseUrl: 'http://47.120.34.161:8088'
 };
 const ANKI_URL = 'http://127.0.0.1:8765';
 const MODEL_FIELD_MAP = {
@@ -54,6 +54,12 @@ document.addEventListener('DOMContentLoaded', () => {
     .catch((err) => status(err?.message || '加载失败'));
 });
 form.addEventListener('submit', saveConfig);
+document.getElementById('credentials').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
+    event.preventDefault();
+    if (!loginBtn.disabled) handleLogin();
+  }
+});
 document.getElementById('btn-ping').addEventListener('click', ping);
 document.getElementById('btn-load-anki').addEventListener('click', loadAnkiLists);
 loginBtn.addEventListener('click', handleLogin);
@@ -96,10 +102,13 @@ async function restore() {
     stored.vocabAudioField || DEFAULT_CONFIG.vocabAudioField;
   form.vocabExampleField.value =
     stored.vocabExampleField || DEFAULT_CONFIG.vocabExampleField;
-  form.deepseekApiKey.value = stored.deepseekApiKey || '';
-  form.deepseekModel.value = stored.deepseekModel || DEFAULT_CONFIG.deepseekModel;
-  form.deepseekEndpoint.value = DEFAULT_CONFIG.deepseekEndpoint;
-  form.backendBaseUrl.value = stored.backendBaseUrl || DEFAULT_CONFIG.backendBaseUrl;
+  const { clubSettings = {} } = await chrome.storage.local.get('clubSettings');
+  form.backendBaseUrl.value = server(clubSettings.base);
+  form.syncHistory.checked = !!clubSettings.history;
+  form.translationService.value = clubSettings.direct ? 'direct' : 'club';
+  form.deepseekApiKey.value = clubSettings.key || '';
+  form.deepseekModel.value = clubSettings.model || 'deepseek-chat';
+  showService();
   status('已加载');
 }
 
@@ -142,81 +151,104 @@ async function saveConfig(event) {
       form.vocabAudioField.value.trim() || DEFAULT_CONFIG.vocabAudioField,
     vocabExampleField:
       form.vocabExampleField.value.trim() || DEFAULT_CONFIG.vocabExampleField,
-    deepseekApiKey: form.deepseekApiKey.value.trim(),
-    deepseekModel: form.deepseekModel.value.trim(),
-    deepseekEndpoint: DEFAULT_CONFIG.deepseekEndpoint,
-    backendBaseUrl: DEFAULT_CONFIG.backendBaseUrl
   };
   await chrome.storage.sync.set(config);
-  status('已保存');
+  const ok = await saveService();
+  status(ok ? '已保存' : '已保存 Anki 设置，请检查翻译设置');
+}
+
+function showService() {
+  document.getElementById('direct').hidden = form.translationService.value !== 'direct';
+}
+
+async function saveService() {
+  const direct = form.translationService.value === 'direct';
+  const key = form.deepseekApiKey.value.trim();
+  if (direct && !key) { setAuthStatus('请填写个人 Key 后再保存'); return false; }
+  await chrome.storage.local.set({ clubSettings: {
+    base: form.backendBaseUrl.value, history: form.syncHistory.checked, direct, key,
+    model: form.deepseekModel.value.trim() || 'deepseek-chat'
+  } });
+  setAuthStatus('翻译和历史设置已保存');
+  return true;
+}
+
+form.translationService.addEventListener('change', showService);
+document.getElementById('save-service').addEventListener('click', saveService);
+form.backendBaseUrl.addEventListener('change', async () => {
+  const { clubSettings = {} } = await chrome.storage.local.get('clubSettings');
+  await chrome.storage.local.remove('clubSession');
+  await chrome.storage.local.set({ clubSettings: { ...clubSettings, base: form.backendBaseUrl.value, history: false } });
+  form.syncHistory.checked = false;
+  form.backendPassword.value = '';
+  form.backendEmail.value = '';
+  renderAuthStatus(null);
+});
+captchaButton.addEventListener('click', refreshCaptcha);
+
+async function refreshCaptcha() {
+  const revision = ++captchaRevision;
+  captchaId = '';
+  form.captchaCode.value = '';
+  captchaButton.textContent = '加载中…';
+  try {
+    const res = await sendMessage({ type: 'auth-captcha' });
+    if (revision !== captchaRevision || res?.base && res.base !== form.backendBaseUrl.value) return;
+    if (!res?.success || !res.captcha?.image?.startsWith('data:image/')) throw new Error(res?.message || '验证码无效');
+    captchaId = res.captcha.captcha_id;
+    const image = new Image();
+    image.alt = '图形验证码，点击刷新';
+    image.src = res.captcha.image;
+    captchaButton.replaceChildren(image);
+  } catch (error) {
+    if (revision !== captchaRevision) return;
+    captchaButton.textContent = '重试获取验证码';
+    setAuthStatus(error.message);
+  }
 }
 
 async function handleLogin() {
-  const username = String(form.backendUsername?.value || '').trim();
-  const password = String(form.backendPassword?.value || '').trim();
-  if (!username || !password) {
-    setAuthStatus('账号状态：请输入用户名和密码');
+  const payload = {
+    base: form.backendBaseUrl.value, email: form.backendEmail.value.trim(),
+    password: form.backendPassword.value, captchaId, captchaCode: form.captchaCode.value.trim()
+  };
+  if (!payload.email || !payload.password || !payload.captchaId || !payload.captchaCode) {
+    setAuthStatus('请填写邮箱、密码和图形验证码');
     return;
   }
-
   setAuthButtonsLoading(true);
-  setAuthStatus('账号状态：登录中...');
+  setAuthStatus('登录中…');
   try {
-    const res = await sendMessage({
-      type: 'auth-login',
-      payload: { username, password }
-    });
-    if (!res?.success || !res?.auth) {
-      throw new Error(res?.message || '登录失败');
-    }
+    const res = await sendMessage({ type: 'auth-login', payload });
+    if (!res?.success) throw new Error(res?.message || '登录失败');
     form.backendPassword.value = '';
     renderAuthStatus(res.auth);
-  } catch (err) {
-    setAuthStatus(`账号状态：登录失败（${err?.message || '未知错误'}）`);
+  } catch (error) {
+    setAuthStatus(error.message);
+    await refreshCaptcha();
   } finally {
     setAuthButtonsLoading(false);
   }
 }
 
 async function handleLogout() {
-  setAuthButtonsLoading(true);
-  try {
-    const res = await sendMessage({ type: 'auth-logout' });
-    if (!res?.success) {
-      throw new Error(res?.message || '退出失败');
-    }
-    form.backendPassword.value = '';
-    setAuthStatus('账号状态：未登录');
-  } catch (err) {
-    setAuthStatus(`账号状态：退出失败（${err?.message || '未知错误'}）`);
-  } finally {
-    setAuthButtonsLoading(false);
-  }
+  const res = await sendMessage({ type: 'auth-logout' });
+  if (res?.success) renderAuthStatus(null);
+  else setAuthStatus(res?.message || '退出失败');
 }
 
 async function refreshAuthStatus() {
-  try {
-    const res = await sendMessage({ type: 'auth-get-status', payload: { refresh: true } });
-    if (!res?.success) {
-      throw new Error(res?.message || '获取账号状态失败');
-    }
-    renderAuthStatus(res.auth);
-  } catch (err) {
-    setAuthStatus(`账号状态：${err?.message || '获取失败'}`);
-  }
+  const res = await sendMessage({ type: 'auth-get-status', payload: { refresh: true } });
+  renderAuthStatus(res?.auth);
+  if (!res?.success) setAuthStatus(res?.message || '获取账号状态失败');
 }
 
 function renderAuthStatus(auth) {
-  const username = String(auth?.username || '').trim();
-  const vip = Number(auth?.vip) === 1;
-  const expiresAt = String(auth?.expiresAt || '').trim();
-  if (!auth?.token) {
-    setAuthStatus('账号状态：未登录');
-    return;
-  }
-  const roleText = vip ? 'VIP' : '普通用户';
-  const expireText = expiresAt ? `，到期：${expiresAt}` : '';
-  setAuthStatus(`账号状态：已登录 ${username || '未知用户'}（${roleText}${expireText}）`);
+  const loggedIn = !!auth?.loggedIn;
+  document.getElementById('credentials').hidden = loginBtn.hidden = loggedIn;
+  logoutBtn.hidden = !loggedIn;
+  setAuthStatus(loggedIn ? '已登录 · ' + auth.username : '未登录，可查词典释义');
+  if (!loggedIn) refreshCaptcha();
 }
 
 function setAuthStatus(text) {
@@ -225,7 +257,7 @@ function setAuthStatus(text) {
 }
 
 function setAuthButtonsLoading(loading) {
-  loginBtn.disabled = loading;
+  form.backendBaseUrl.disabled = captchaButton.disabled = loginBtn.disabled = loading;
   logoutBtn.disabled = loading;
   loginBtn.textContent = loading ? '处理中...' : '登录账号';
 }

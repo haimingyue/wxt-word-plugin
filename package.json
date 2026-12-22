@@ -1,8 +1,8 @@
 {
   "name": "wxt-word-extra-plugin",
-  "description": "Anki Example Collector (WXT build)",
+  "description": "Book Club 网页与字幕翻译",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.6",
   "type": "module",
   "scripts": {
     "dev": "wxt",
@@ -11,6 +11,7 @@
     "build:firefox": "wxt build -b firefox",
     "zip": "wxt zip",
     "zip:firefox": "wxt zip -b firefox",
+    "test": "node --test tests/*.test.mjs",
     "compile": "vue-tsc --noEmit",
     "postinstall": "wxt prepare"
   },
