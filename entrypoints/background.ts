@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { ankiDefaults as DEFAULT_CONFIG } from '../lib/ankiConfig';
 import { pagePrompt, pageResults } from '../lib/pageText.js';
 import { segmentOffsets } from '../lib/captionSentences.js';
 import { ClubError, contextPayload, request, server, translateCues } from '../lib/bookClub';
@@ -7,34 +8,6 @@ chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 chrome.storage.sync.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 const ANKI_URL = 'http://127.0.0.1:8765';
 
-const DEFAULT_CONFIG = {
-  deck: '词根词缀记单词',
-  model: '词根词缀记单词',
-  wordField: 'Word',
-  exampleField: 'Example',
-  sourceField: 'Source',
-  phraseDeck: '短语',
-  phraseModel: '短语',
-  phraseField: 'Phrase',
-  reasonField: 'Reason',
-  examplesField: 'Examples',
-  vocabDeck: '生词本',
-  vocabModel: '生词本',
-  vocabWordField: 'word',
-  vocabPhoneticField: 'phonetic',
-  vocabDefinitionField: 'definition',
-  vocabTranslationField: 'translation',
-  vocabPosField: 'pos',
-  vocabCollinsField: 'collins',
-  vocabOxfordField: 'oxford',
-  vocabTagField: 'tag',
-  vocabBncField: 'bnc',
-  vocabFrqField: 'frq',
-  vocabExchangeField: 'exchange',
-  vocabDetailField: 'detail',
-  vocabAudioField: 'audio',
-  vocabExampleField: 'example',
-};
 const TIMES_FIELD = 'Times';
 const LEMMA_FILE_PATH = 'lemma.en.txt';
 const ECDICT_INDEX_DIR = 'ecdict-index';
@@ -153,7 +126,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const captcha = await request(base, '/auth/captcha', undefined, { timeout: 8000 });
       return { base, captcha };
     },
-    'auth-login': async () => ({ auth: await loginBackend(payload) }),
+    'auth-sms-config': async () => {
+      const base = await loginServer(payload.base);
+      const config = await request(base, '/auth/sms/config', undefined, { timeout: 5000 });
+      return { enabled: config.enabled === true };
+    },
+    'auth-sms-start': async () => {
+      const base = await loginServer(payload.base);
+      if (!/^1[3-9]\d{9}$/.test(payload.phone)) throw new Error('请输入有效的中国大陆手机号');
+      const challenge = await request(base, '/auth/sms/start', {
+        phone: payload.phone, purpose: 'access'
+      }, { timeout: 15000 });
+      if (!challenge.attempt_id || !(challenge.expires_in > 0) || !(challenge.resend_after >= 0)) {
+        throw new Error('短信验证码请求异常，请稍后重试');
+      }
+      return { attemptId: challenge.attempt_id, expiresIn: challenge.expires_in, resendAfter: challenge.resend_after };
+    },
+    'auth-login': () => loginBackend(payload, false),
+    'auth-sms-login': () => loginBackend(payload, true),
     'auth-logout': async () => { await chrome.storage.local.remove('clubSession'); },
     'auth-get-status': async () => ({ auth: await getAuthState(!!payload.refresh) }),
     'club-lookup': () => dictionary(payload.word, payload.full ? 'full' : 'basic'),
@@ -852,20 +842,33 @@ async function getAuthState(refresh = false) {
   return { loggedIn: !!auth.token, username: auth.username, base: auth.base };
 }
 
-async function loginBackend(payload) {
+async function loginServer(expected) {
   const { base } = await account();
-  if (payload.base !== base) throw new Error('服务已切换，请刷新验证码');
-  const result = await request(base, '/auth/login', {
-    email: payload.email.trim(), password: payload.password,
-    captcha_id: payload.captchaId, captcha_code: payload.captchaCode.trim()
-  });
+  if (expected !== base) throw new Error('服务已切换，请重新打开设置');
+  return base;
+}
+
+async function loginBackend(payload, sms) {
+  const base = await loginServer(payload.base);
+  const epoch = generation;
+  const result = sms
+    ? await request(base, '/auth/sms/complete', {
+        attempt_id: payload.attemptId, code: payload.code
+      }, { timeout: 15000 })
+    : await request(base, '/auth/login', {
+        email: payload.email.trim(), password: payload.password,
+        captcha_id: payload.captchaId, captcha_code: payload.captchaCode.trim()
+      });
+  // The plugin only signs in existing accounts. Never forward or store a phone proof.
+  if (sms && result.state === 'unbound') return { unbound: true };
+  if (sms && result.state !== 'authenticated') throw new Error('短信登录响应异常');
   if (!result.access_token || !result.user?.id || !(result.expires_in > 0)) throw new Error('登录响应异常');
-  if (base !== (await account()).base) throw new Error('服务已切换，请重试');
+  if (base !== (await account()).base || generation !== epoch) throw new Error('账号或服务已切换，请重试');
   await chrome.storage.local.set({ clubSession: {
     base, token: result.access_token, username: result.user.name || result.user.email,
     expires: Date.now() + result.expires_in * 1000
   } });
-  return getAuthState();
+  return { auth: await getAuthState() };
 }
 
 async function dictionary(word, level = 'basic') {

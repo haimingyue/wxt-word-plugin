@@ -127,6 +127,10 @@ export async function checkPages({ page, message, base, sw }) {
   ]);
   popup.setDefaultTimeout(6000);
   await popup.waitForSelector('#status-badge:text("待命")');
+  assert(await popup.locator('.popup').evaluate(el => el.scrollWidth <= 360 && el.scrollHeight <= 600));
+  if (process.env.OPTIONS_PREVIEW) {
+    await popup.locator('.popup').screenshot({ path: resolve(process.env.OPTIONS_PREVIEW, 'settings-popup.png') });
+  }
   const click = selector => popup.locator(selector).evaluate(button => button.click());
   await click('#btn-translate-page');
   await popup.waitForSelector('#btn-retry-page:visible');

@@ -1,3 +1,5 @@
+import { checkOptions } from './optionsBrowser.mjs';
+import { checkPlayer, panelVideo, panelFixture, panelTrack } from './playerBrowser.mjs';
 import { checkPages } from './pageBrowser.mjs';
 import { parseSubtitles } from '../../book-club/src/features/movie/subtitles.ts';
 import { readFile } from 'node:fs/promises';
@@ -34,14 +36,8 @@ try {
   page.setDefaultTimeout(6000);
   page.on('pageerror', error => console.error('page error', error.message));
   page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 160)); });
-  await page.goto('chrome-extension://' + id + '/options.html');
-  await page.waitForSelector('#captcha img');
-  await page.fill('[name=backendEmail]', 'test@example.org');
-  await page.fill('[name=backendPassword]', 'fixture-only');
-  await page.fill('[name=captchaCode]', '1234');
-  await page.click('#btn-login');
-  await page.waitForSelector('#btn-logout:visible');
-  console.log('OK captcha, login and options');
+  await checkOptions(page, sw, id, base);
+  if (process.env.OPTIONS_ONLY) return;
   await page.route('https://example.org/**', r => r.fulfill({ contentType: 'text/html; charset=utf-8', body: '<p>😀 I run and run into a friend every day.</p>' }));
   await page.goto('https://example.org/article?private=1');
   async function select(start, length) {
@@ -115,6 +111,7 @@ try {
     return stamp(n * 2) + ' --> ' + stamp(n * 2 + (n === 0 ? 1 : 2)) + '\nI run and run ' + n + '.\n';
   }).join('\n');
   const requestedFormats = [];
+  const panelRequests = [];
   const nativeRequests = [];
   const nativePath = '/api/timedtext?v=ccWithTrack&lang=en&fmt=json3';
   const late = Promise.withResolvers();
@@ -124,6 +121,10 @@ try {
     const v = url.searchParams.get('v');
     const auto = v === 'rollingClip';
     if (url.pathname === '/api/timedtext') {
+      if (v === panelVideo) {
+        panelRequests.push(url.search);
+        return r.fulfill({ contentType: 'text/vtt', body: panelTrack });
+      }
       if (v === 'ccWithTrack') {
         nativeRequests.push(url.pathname + url.search);
         const events = [{ tStartMs: 0, dDurationMs: 4000, segs: [{ utf8: 'Player track.' }] }];
@@ -147,6 +148,7 @@ try {
     const player = { videoDetails: { videoId: v }, captions: { playerCaptionsTracklistRenderer: { captionTracks: [track] } } };
     let body = '<title>Example: YouTube / 字幕 - YouTube</title><ytd-watch-flexy><div id="movie_player" class="html5-video-player"><video width=640 height=360></video><button class="ytp-subtitles-button" aria-pressed="true"></button></div><div id="secondary"></div></ytd-watch-flexy>' +
       '<script>window.ytInitialPlayerResponse=' + JSON.stringify(player) + '</script>';
+    if (v === panelVideo) body = panelFixture + '<script>window.ytInitialPlayerResponse=' + JSON.stringify(player) + '</script>';
     if (v === 'ccWithTrack') {
       body += '<script>const cc = new XMLHttpRequest(); cc.open("GET", "' + nativePath + '", false); cc.send()</script>';
     }
@@ -200,6 +202,7 @@ try {
     assert(await picker.isHidden());
     return { name: file.suggestedFilename(), text };
   }
+  await checkPlayer(page, panelRequests);
   await page.goto('https://www.youtube.com/watch?v=' + videoId);
   await page.waitForSelector('[data-yt-rt-translation]:text("译文 I run and run 0.")', { state: 'attached' });
   await openPicker();

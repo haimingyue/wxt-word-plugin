@@ -1,3 +1,4 @@
+import { formatTime } from '../../book-club/src/features/movie/subtitles.ts';
 import { createPageTranslation } from '../lib/pageTranslation.js';
 import { exclude, pageUI } from '../lib/pageBlocks.js';
 import { createParagraphStars } from '../lib/paragraphStars.js';
@@ -27,7 +28,8 @@ const AUDIO_WAVES_ICON = chrome.runtime.getURL('assets/audio-waves.png');
 const AUTO_POPUP_COOLDOWN_MS = 600;
 const YT_RT_PANEL_ID = 'yt-rt-translate-panel';
 const YT_RT_OVERLAY_ID = 'yt-rt-translate-overlay';
-const YT_RT_REOPEN_BTN_ID = 'yt-rt-translate-reopen-btn';
+const YT_RT_CONTROLS_ID = 'yt-rt-player-controls';
+const YT_RT_PANEL_TOGGLE_ID = 'yt-rt-panel-toggle-btn';
 const YT_RT_TOGGLE_ID = 'yt-rt-toggle-btn';
 const YT_RT_WATCH_ACTIVE_CLASS = 'yt-rt-vertical-view-active';
 const YT_RT_TARGET_FULL_CLASS = 'yt-rt-target-full-bleed';
@@ -83,6 +85,7 @@ let ytRtLayoutEventsBound = false;
 let ytRtWatchLayoutObserver = null;
 let ytRtWatchLayoutObservedEl = null;
 let ytRtEnabled = true;
+let ytRtPanelCollapsed = false;
 let ytRtLastCaption = '';
 let ytRtItems = [];
 // The live panel mounts the latest 200 rows. Keep earlier completed lines
@@ -118,7 +121,6 @@ const ytRtHtmlRetryAtByVideo = new Map();
 const ytRtSubtitleBlockedUntilByVideo = new Map();
 const ytRtNextFullTranscriptTryAtByVideo = new Map();
 let ytRtOverlayPos = null;
-let ytRtOverlayDragBound = false;
 const ytRtFullTranscriptKickoffByVideo = new Map();
 
 let meaningRequestId = 0;
@@ -245,8 +247,8 @@ function setPlaybackIndex(index, scroll) {
   ytRtActiveIndex = index;
   const item = ytRtItems[index];
   ytRtActiveItemId = item?.id || '';
-  syncNativeCaptionVisibility();
   renderRealtimeSubtitleOverlay(item);
+  syncNativeCaptionVisibility();
   if (item && !document.querySelector('#' + YT_RT_PANEL_ID + ' [data-yt-rt-item-id="' + CSS.escape(item.id) + '"]')) {
     renderRealtimeSubtitleList();
   }
@@ -578,7 +580,7 @@ function isEventInsideExtensionUi(event) {
     `#${MEANING_PANEL_ID}`,
     `#${YT_RT_PANEL_ID}`,
     `#${YT_RT_OVERLAY_ID}`,
-    `#${YT_RT_REOPEN_BTN_ID}`,
+    `#${YT_RT_CONTROLS_ID}`,
     pageUI
   ].join(',');
   return Boolean(target.closest(selector));
@@ -2064,15 +2066,14 @@ function forceRealtimePanelDockedLayout() {
   window.setTimeout(() => triggerYouTubeLayoutReflow(), 420);
 }
 
-function clearRealtimeWatchLayoutClasses(watchFlexy) {
-  watchFlexy?.classList?.remove(
-    YT_RT_WATCH_ACTIVE_CLASS,
-    YT_RT_TARGET_FULL_CLASS,
-    YT_RT_TARGET_PLAYER_FULL_CLASS,
-    YT_RT_TARGET_PLAYER_CONTAINER_CLASS,
-    YT_RT_TARGET_SECONDARY_CLASS,
-    YT_RT_HIDE_NATIVE_CAPTIONS_CLASS
-  );
+function setRealtimeDock(watch, target) {
+  // The layout observer also watches the class attribute. Only write changes.
+  if (!watch) return;
+  watch.classList.toggle(YT_RT_WATCH_ACTIVE_CLASS, !!target);
+  for (const name of [YT_RT_TARGET_FULL_CLASS, YT_RT_TARGET_PLAYER_FULL_CLASS,
+    YT_RT_TARGET_PLAYER_CONTAINER_CLASS, YT_RT_TARGET_SECONDARY_CLASS]) {
+    watch.classList.toggle(name, name === target);
+  }
 }
 
 function scheduleRealtimePanelLayoutSyncBurst(delays = [0, 120, 320, 720]) {
@@ -2234,24 +2235,15 @@ function syncRealtimePanelLayout() {
   const panel = document.getElementById(YT_RT_PANEL_ID);
   const watchFlexy = document.querySelector('ytd-watch-flexy');
   if (!panel) {
-    clearRealtimeWatchLayoutClasses(watchFlexy);
+    setRealtimeDock(watchFlexy, null);
     return;
   }
-  watchFlexy?.classList?.remove(
-    YT_RT_WATCH_ACTIVE_CLASS,
-    YT_RT_TARGET_FULL_CLASS,
-    YT_RT_TARGET_PLAYER_FULL_CLASS,
-    YT_RT_TARGET_PLAYER_CONTAINER_CLASS,
-    YT_RT_TARGET_SECONDARY_CLASS
-  );
-
+  syncRealtimeToggleLayout();
   if (panel.classList.contains('is-hidden')) {
-    if (panel.parentElement !== document.body) {
-      document.body.appendChild(panel);
-    }
+    setRealtimeDock(watchFlexy, null);
+    if (panel.parentElement !== document.body) document.body.appendChild(panel);
     syncNativeCaptionVisibility();
     syncRealtimeOverlayLayout();
-    syncRealtimeToggleLayout();
     return;
   }
   const fullBleedContainer = document.getElementById('full-bleed-container');
@@ -2270,8 +2262,15 @@ function syncRealtimePanelLayout() {
   };
   const isFullscreenMode = isYouTubeFullscreenMode(watchFlexy);
   const isFullBleedMode = isYouTubeFullBleedMode(watchFlexy);
+  const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+  // Some players fullscreen only #movie_player. Its siblings are then invisible.
+  const insidePlayer = fullscreen && !fullscreen.contains(fullBleedContainer);
+  panel.classList.toggle('is-fullscreen', isFullscreenMode);
+  panel.classList.toggle('is-over-player', Boolean(insidePlayer));
   let targetContainer = null;
-  if (isFullscreenMode && fullBleedContainer) {
+  if (insidePlayer) {
+    targetContainer = fullscreen;
+  } else if (isFullscreenMode && fullBleedContainer) {
     targetContainer = fullBleedContainer;
   } else if (isFullBleedMode && isVisibleContainer(fullBleedContainer)) {
     targetContainer = fullBleedContainer;
@@ -2286,7 +2285,14 @@ function syncRealtimePanelLayout() {
   }
 
   if (targetContainer) {
-    const shouldInsertFirstInSecondary = targetContainer.id === 'secondary';
+    const shouldInsertFirstInSecondary = targetContainer === secondaryContainer;
+    if (shouldInsertFirstInSecondary) {
+      const height = document.getElementById('movie_player')?.clientHeight || getCurrentVideoElement()?.clientHeight;
+      const measure = height ? height + 'px' : '58vh';
+      if (panel.style.getPropertyValue('--yt-rt-player-height') !== measure) {
+        panel.style.setProperty('--yt-rt-player-height', measure);
+      }
+    }
     if (panel.parentElement !== targetContainer) {
       if (shouldInsertFirstInSecondary && targetContainer.firstElementChild) {
         targetContainer.insertBefore(panel, targetContainer.firstElementChild);
@@ -2296,27 +2302,17 @@ function syncRealtimePanelLayout() {
     } else if (shouldInsertFirstInSecondary && targetContainer.firstElementChild !== panel) {
       targetContainer.insertBefore(panel, targetContainer.firstElementChild);
     }
-    watchFlexy?.classList?.add(YT_RT_WATCH_ACTIVE_CLASS);
-    if (targetContainer.id === 'secondary') {
-      watchFlexy?.classList?.add(YT_RT_TARGET_SECONDARY_CLASS);
-    } else if (targetContainer.id === 'full-bleed-container') {
-      watchFlexy?.classList?.add(YT_RT_TARGET_FULL_CLASS);
-    } else if (targetContainer.id === 'player-full-bleed-container') {
-      watchFlexy?.classList?.add(YT_RT_TARGET_PLAYER_FULL_CLASS);
-    } else {
-      watchFlexy?.classList?.add(YT_RT_TARGET_PLAYER_CONTAINER_CLASS);
-    }
-    syncNativeCaptionVisibility();
-    syncRealtimeOverlayLayout();
-    return;
-  }
-
-  if (panel.parentElement !== document.body) {
-    document.body.appendChild(panel);
+    setRealtimeDock(watchFlexy, insidePlayer ? null
+      : targetContainer === secondaryContainer ? YT_RT_TARGET_SECONDARY_CLASS
+      : targetContainer === fullBleedContainer ? YT_RT_TARGET_FULL_CLASS
+      : targetContainer === playerFullBleedContainer ? YT_RT_TARGET_PLAYER_FULL_CLASS
+      : YT_RT_TARGET_PLAYER_CONTAINER_CLASS);
+  } else {
+    setRealtimeDock(watchFlexy, null);
+    if (panel.parentElement !== document.body) document.body.appendChild(panel);
   }
   syncNativeCaptionVisibility();
   syncRealtimeOverlayLayout();
-  syncRealtimeToggleLayout();
 }
 
 function teardownRealtimeSubtitleObserver() {
@@ -2353,10 +2349,9 @@ function teardownRealtimeSubtitleObserver() {
   ytRtItems = [];
   ytRtHasFullTimeline = false;
   ytRtRequestedVideoKey = '';
-  for (const id of [YT_RT_PANEL_ID, YT_RT_OVERLAY_ID, YT_RT_TOGGLE_ID, YT_RT_REOPEN_BTN_ID]) {
+  for (const id of [YT_RT_PANEL_ID, YT_RT_OVERLAY_ID, YT_RT_CONTROLS_ID]) {
     document.getElementById(id)?.remove();
   }
-  ytRtOverlayDragBound = false;
   document
     .querySelector('ytd-watch-flexy')
     ?.classList?.remove(
@@ -2371,12 +2366,9 @@ function teardownRealtimeSubtitleObserver() {
 
 function syncNativeCaptionVisibility() {
   const watchFlexy = document.querySelector('ytd-watch-flexy');
-  const panel = document.getElementById(YT_RT_PANEL_ID);
-  const shouldHideNative =
-    Boolean(watchFlexy) &&
-    Boolean(panel) &&
-    !panel.classList.contains('is-hidden') &&
-    ytRtActiveIndex >= 0 && ytRtEnabled === true;
+  // The video overlay remains active even when the transcript is collapsed.
+  const shouldHideNative = ytRtEnabled && ytRtActiveIndex >= 0 &&
+    !!document.getElementById(YT_RT_OVERLAY_ID)?.classList.contains('is-active');
   watchFlexy?.classList?.toggle(YT_RT_HIDE_NATIVE_CAPTIONS_CLASS, shouldHideNative);
 }
 
@@ -2472,67 +2464,88 @@ function syncRealtimeOverlayLayout() {
   applyRealtimeOverlayPos();
 }
 
-function getRealtimeToggleAnchorContainer() {
-  const candidates = [
-    document.querySelector('.html5-video-player .ytp-left-controls'),
-    document.querySelector('#movie_player .ytp-left-controls'),
-    document.querySelector('.html5-video-player .ytp-right-controls'),
-    document.querySelector('#movie_player .ytp-right-controls'),
-    getRealtimeOverlayAnchorContainer()
-  ];
-  return candidates.find((candidate) => isVisibleRealtimeOverlayContainer(candidate)) || null;
+function syncRealtimeToggleLayout() {
+  const controls = document.getElementById(YT_RT_CONTROLS_ID);
+  if (!controls) return;
+  const player = getCurrentVideoElement()?.closest('.html5-video-player, #movie_player')
+    || document.getElementById('movie_player');
+  // Follow the native controls when they fade. Do not move the buttons back
+  // into the picture each time YouTube hides its control strip.
+  const bar = player?.querySelector('.ytp-left-controls') || player?.querySelector('.ytp-right-controls');
+  const container = bar || player || getRealtimeOverlayAnchorContainer();
+  controls.hidden = !container;
+  if (!container) return;
+  if (controls.parentElement !== container) container.appendChild(controls);
+  controls.classList.toggle('is-floating', !bar);
+  controls.classList.toggle('is-compact', (player || container).clientWidth < 760);
 }
 
-function syncRealtimeToggleLayout() {
-  const toggle = document.getElementById(YT_RT_TOGGLE_ID);
-  if (!toggle) return;
-  const container = getRealtimeToggleAnchorContainer();
-  if (container && toggle.parentElement !== container) {
-    toggle.remove();
-    container.appendChild(toggle);
-  } else if (!container && toggle.parentElement !== document.body) {
-    toggle.remove();
-    document.body.appendChild(toggle);
-  }
+function needsSubtitleLoad() {
+  return !ytRtEnabled || (!ytRtItems.length && !ytRtHasFullTimeline &&
+    ytRtRequestedVideoKey !== getCurrentYouTubeVideoKey() && !isYouTubeCcEnabled());
 }
 
 function updateRealtimeToggleUi() {
   const toggle = document.getElementById(YT_RT_TOGGLE_ID);
-  if (!toggle) return;
-  const knob = toggle.querySelector('[data-yt-rt-toggle-knob]');
-  const label = toggle.querySelector('[data-yt-rt-toggle-label]');
-  toggle.setAttribute('aria-pressed', ytRtEnabled ? 'true' : 'false');
-  toggle.classList.toggle('is-on', ytRtEnabled);
-  toggle.classList.toggle('is-off', !ytRtEnabled);
+  const sidebar = document.getElementById(YT_RT_PANEL_TOGGLE_ID);
+  if (!toggle || !sidebar) return;
+  toggle.setAttribute('aria-pressed', String(ytRtEnabled));
   toggle.title = ytRtEnabled ? '关闭实时翻译' : '开启实时翻译';
-  if (label) {
-    label.textContent = ytRtEnabled ? '实时翻译' : '实时翻译';
-  }
-  if (knob) {
-    knob.textContent = ytRtEnabled ? 'ON' : 'OFF';
-  }
+  const visible = ytRtEnabled && !ytRtPanelCollapsed;
+  const load = needsSubtitleLoad();
+  const action = load ? '加载字幕' : visible ? '收起字幕栏' : '显示字幕栏';
+  const label = sidebar.querySelector('span');
+  if (label.textContent !== action) label.textContent = action;
+  sidebar.title = load ? '开启翻译并加载字幕栏' : action;
+  sidebar.setAttribute('aria-label', sidebar.title);
+  sidebar.setAttribute('aria-expanded', String(visible));
+  sidebar.classList.toggle('is-loading-needed', load);
 }
 
-function setRealtimeEnabled(nextEnabled) {
-  const enabled = Boolean(nextEnabled);
-  if (ytRtEnabled === enabled) {
-    updateRealtimeToggleUi();
+function syncRealtimePanelVisibility() {
+  const panel = document.getElementById(YT_RT_PANEL_ID);
+  const hidden = !ytRtEnabled || ytRtPanelCollapsed;
+  panel?.classList.toggle('is-hidden', hidden);
+  updateRealtimeToggleUi();
+}
+
+function setRealtimePanelCollapsed(collapsed) {
+  ytRtPanelCollapsed = collapsed;
+  if (collapsed) subtitleDownload?.close();
+  syncRealtimePanelVisibility();
+  forceRealtimePanelDockedLayout();
+  if (!collapsed) updateRealtimeActiveRow(true, true);
+}
+
+function toggleRealtimePanel() {
+  const load = needsSubtitleLoad();
+  if (!load && ytRtEnabled && !ytRtPanelCollapsed) {
+    setRealtimePanelCollapsed(true);
     return;
   }
+  if (load && !ytRtItems.length) {
+    ytRtRequestedVideoKey = getCurrentYouTubeVideoKey();
+    ensureYouTubeCcEnabled();
+  }
+  if (!ytRtEnabled) {
+    ytRtPanelCollapsed = false;
+    setRealtimeEnabled(true);
+    return;
+  }
+  setRealtimePanelCollapsed(false);
+  // Opening an existing transcript must not clear its timeline or force a
+  // reload. A first request can also use the transcript when CC is missing.
+  if (load) loadRealtimeTranscript(false).catch(error => showToast(normalizeExtensionError(error)));
+}
+
+function setRealtimeEnabled(enabled) {
   ytRtEnabled = enabled;
   persistRealtimeEnabledPreference(enabled);
-  updateRealtimeToggleUi();
-
-  const panel = document.getElementById(YT_RT_PANEL_ID);
-  const reopenBtn = document.getElementById(YT_RT_REOPEN_BTN_ID);
+  syncRealtimePanelVisibility();
   if (!enabled) {
     resetTranslations();
-    panel?.classList.add('is-hidden');
-    reopenBtn?.classList.remove('is-active');
     renderRealtimeSubtitleOverlay(null);
   } else {
-    panel?.classList.remove('is-hidden');
-    reopenBtn?.classList.remove('is-active');
     ytRtRequestedVideoKey = getCurrentYouTubeVideoKey();
     loadRealtimeTranscript(false).then(() => queueWindow(ytRtActiveIndex)).catch(() => {});
     if (ytRtItems.length) {
@@ -2541,17 +2554,13 @@ function setRealtimeEnabled(nextEnabled) {
       renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex] || null);
     }
   }
-  syncNativeCaptionVisibility();
-  syncRealtimePanelLayout();
-  syncRealtimeOverlayLayout();
-  syncRealtimeToggleLayout();
+  forceRealtimePanelDockedLayout();
+  if (enabled && !ytRtPanelCollapsed) updateRealtimeActiveRow(true, true);
 }
 
 function enableRealtimeOverlayDrag(overlay) {
-  if (!overlay || ytRtOverlayDragBound) return;
   const handle = overlay.querySelector('[data-yt-rt-overlay-drag]');
   if (!handle) return;
-  ytRtOverlayDragBound = true;
 
   let dragging = false;
   let boundRect = null;
@@ -2583,9 +2592,6 @@ function enableRealtimeOverlayDrag(overlay) {
     document.addEventListener('pointerup', onPointerUp);
   });
 
-  window.addEventListener('resize', () => {
-    applyRealtimeOverlayPos();
-  });
 }
 
 function isYouTubeRuntimePage() {
@@ -3705,18 +3711,20 @@ function setRealtimeActiveById(itemId, shouldScroll = true) {
   if (index >= 0) setPlaybackIndex(index, shouldScroll);
 }
 
-function updateRealtimeActiveRow(shouldScroll = false) {
+function updateRealtimeActiveRow(shouldScroll = false, instant = false) {
   const listEl = document.querySelector(`#${YT_RT_PANEL_ID} [data-yt-rt-list]`);
   if (!listEl) return;
   const current = listEl.querySelector('.yt-rt-item.is-active');
   if (current && current.dataset.ytRtItemId !== ytRtActiveItemId) {
     current.classList.remove('is-active');
+    current.removeAttribute('aria-current');
   }
   if (!ytRtActiveItemId) return;
   const selector = `[data-yt-rt-item-id="${escapeAttr(ytRtActiveItemId)}"]`;
   const target = listEl.querySelector(selector);
   if (!target) return;
   target.classList.add('is-active');
+  target.setAttribute('aria-current', 'time');
   if (isRightPanelShowTranslationEnabled()) {
     if (current && current !== target) {
       const previous = current.querySelector('.yt-rt-item__translation.is-empty');
@@ -3728,12 +3736,12 @@ function updateRealtimeActiveRow(shouldScroll = false) {
       pending.classList.add('is-pending-active');
     }
   }
-  if (shouldScroll) {
-    scrollActiveRowInList(listEl, target);
+  if (shouldScroll && !ytRtPanelCollapsed) {
+    scrollActiveRowInList(listEl, target, instant);
   }
 }
 
-function scrollActiveRowInList(listEl, rowEl) {
+function scrollActiveRowInList(listEl, rowEl, instant) {
   if (!listEl || !rowEl) return;
   const viewTop = listEl.scrollTop;
   const viewBottom = viewTop + listEl.clientHeight;
@@ -3744,10 +3752,19 @@ function scrollActiveRowInList(listEl, rowEl) {
   const isBelow = rowBottom > viewBottom - safePadding;
   if (!isAbove && !isBelow) return;
 
-  const centeredTop = Math.max(0, rowTop - (listEl.clientHeight - rowEl.offsetHeight) / 2);
+  // Align the first visible timestamp without pushing the active cue out of view.
+  const spare = Math.max(0, listEl.clientHeight - rowEl.offsetHeight);
+  const centeredTop = Math.max(0, rowTop - spare / 2);
+  let first = rowEl;
+  while (first.previousElementSibling && first.offsetTop > centeredTop) {
+    const previous = first.previousElementSibling;
+    if (previous.offsetTop < rowTop - spare ||
+        Math.abs(previous.offsetTop - centeredTop) > first.offsetTop - centeredTop) break;
+    first = previous;
+  }
   listEl.scrollTo({
-    top: centeredTop,
-    behavior: 'smooth'
+    top: Math.abs(first.offsetTop - centeredTop) <= spare / 4 ? first.offsetTop : centeredTop,
+    behavior: instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
   });
 }
 
@@ -4073,6 +4090,9 @@ function ensureRealtimeSubtitleUi() {
   if (!panel) {
     panel = document.createElement('aside');
     panel.id = YT_RT_PANEL_ID;
+    panel.setAttribute('aria-label', '字幕列表');
+    panel.addEventListener('click', event => event.stopPropagation());
+    panel.translate = false;
     document.body.appendChild(panel);
   }
 
@@ -4084,11 +4104,17 @@ function ensureRealtimeSubtitleUi() {
   if (!hasPanelScaffold) {
     panel.innerHTML = `
       <div class="yt-rt-panel__header">
-        <span class="yt-rt-panel__title">实时翻译</span>
+        <strong>字幕列表</strong>
         <div class="yt-rt-panel__actions">
           <button type="button" class="yt-rt-btn yt-rt-btn--ghost" data-yt-rt-load-cc>加载 CC</button>
           <button type="button" class="yt-rt-btn" data-yt-download aria-expanded="false" aria-controls="yt-rt-download">下载字幕</button>
-          <button type="button" class="yt-rt-btn yt-rt-btn--ghost" data-yt-rt-hide>隐藏</button>
+          <button type="button" class="yt-rt-btn" data-yt-rt-hide title="收起字幕栏" aria-label="收起字幕栏">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <div class="yt-rt-panel__meta">
+          <span class="yt-rt-panel__title">实时翻译</span>
+          <span>点击时间跳转 · 点击单词查词</span>
         </div>
       </div>
       <div id="yt-rt-download" hidden></div>
@@ -4098,22 +4124,25 @@ function ensureRealtimeSubtitleUi() {
     subtitleDownload?.close();
     subtitleDownload = mountSubtitleDownload(panel, readSubtitleDownload, translations, showToast);
     setCaptionMode(captionMode);
+    if (ytRtItems.length) renderRealtimeSubtitleList();
   }
 
-  if (!ytRtEnabled) panel.classList.add('is-hidden');
   const loadCcBtn = panel.querySelector('[data-yt-rt-load-cc]');
   const hideBtn = panel.querySelector('[data-yt-rt-hide]');
   if (loadCcBtn && loadCcBtn.dataset.ytRtBound !== '1') {
     loadCcBtn.dataset.ytRtBound = '1';
     loadCcBtn.addEventListener('click', async () => {
       if (loadCcBtn.disabled) return;
-      setButtonLoading(loadCcBtn, true, '加载中...');
+      const key = getCurrentYouTubeVideoKey();
+      const revision = playbackRevision;
+      setButtonLoading(loadCcBtn, true, '加载中…');
       try {
         const ok = ensureYouTubeCcEnabled();
         if (!ok) {
           showToast('未找到 CC 按钮，请先进入视频页面');
         }
         await new Promise((resolve) => window.setTimeout(resolve, 260));
+        if (revision !== playbackRevision || !ytRtEnabled || key !== getCurrentYouTubeVideoKey()) return;
         await loadRealtimeTranscript(true);
         syncRealtimeActiveItemByPlayback(true);
       } finally {
@@ -4123,86 +4152,57 @@ function ensureRealtimeSubtitleUi() {
   }
   if (hideBtn && hideBtn.dataset.ytRtBound !== '1') {
     hideBtn.dataset.ytRtBound = '1';
-    hideBtn.addEventListener('click', () => {
-      subtitleDownload?.close();
-      panel.classList.add('is-hidden');
-      clearRealtimeWatchLayoutClasses(document.querySelector('ytd-watch-flexy'));
-      const reopenBtn = document.getElementById(YT_RT_REOPEN_BTN_ID);
-      if (reopenBtn) reopenBtn.classList.add('is-active');
-      forceRealtimePanelDockedLayout();
-      renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex] || null);
+    hideBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      setRealtimePanelCollapsed(true);
+      document.getElementById(YT_RT_PANEL_TOGGLE_ID)?.focus({ preventScroll: true });
     });
   }
 
-  let reopenBtn = document.getElementById(YT_RT_REOPEN_BTN_ID);
-  if (!reopenBtn) {
-    reopenBtn = document.createElement('button');
-    reopenBtn.id = YT_RT_REOPEN_BTN_ID;
-    reopenBtn.type = 'button';
-    reopenBtn.className = 'yt-rt-reopen-btn';
-    reopenBtn.textContent = '实时翻译';
-    reopenBtn.title = '显示实时翻译面板';
-    document.body.appendChild(reopenBtn);
-  }
-  if (reopenBtn.dataset.ytRtBound !== '1') {
-    reopenBtn.dataset.ytRtBound = '1';
-    reopenBtn.addEventListener('click', () => {
-      panel?.classList.remove('is-hidden');
-      reopenBtn?.classList.remove('is-active');
-      forceRealtimePanelDockedLayout();
-      renderRealtimeSubtitleList();
-      syncRealtimeActiveItemByPlayback(true);
-      renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex] || null);
-      if (!ytRtItems.length) {
-        loadRealtimeTranscript(false)
-          .then(() => {
-            renderRealtimeSubtitleList();
-            syncRealtimeActiveItemByPlayback(true);
-            renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex] || null);
-          })
-          .catch(() => {});
-      }
-    });
-  }
-
-  let toggleBtn = document.getElementById(YT_RT_TOGGLE_ID);
-  if (!toggleBtn) {
-    toggleBtn = document.createElement('button');
-    toggleBtn.id = YT_RT_TOGGLE_ID;
-    toggleBtn.type = 'button';
-    toggleBtn.className = 'yt-rt-toggle';
-    toggleBtn.innerHTML = `
-      <span class="yt-rt-toggle__label" data-yt-rt-toggle-label></span>
-      <span class="yt-rt-toggle__track">
-        <span class="yt-rt-toggle__knob" data-yt-rt-toggle-knob></span>
-      </span>
-    `;
-    document.body.appendChild(toggleBtn);
-  }
-  if (toggleBtn.dataset.ytRtBound !== '1') {
-    toggleBtn.dataset.ytRtBound = '1';
-    toggleBtn.addEventListener('click', (event) => {
+  if (!document.getElementById(YT_RT_CONTROLS_ID)) {
+    const controls = document.createElement('div');
+    controls.id = YT_RT_CONTROLS_ID;
+    controls.translate = false;
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', 'Book Club 字幕控制');
+    controls.innerHTML = `
+      <button id="${YT_RT_TOGGLE_ID}" type="button" aria-label="实时翻译">
+        <span class="yt-rt-control-label">实时翻译</span>
+        <span class="yt-rt-switch" aria-hidden="true"></span>
+      </button>
+      <button id="${YT_RT_PANEL_TOGGLE_ID}" type="button" aria-controls="${YT_RT_PANEL_ID}">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <rect x="2" y="3" width="16" height="14" rx="2"/><path d="M11.5 3v14M14 7h1.5M14 10h1.5"/>
+        </svg>
+        <span class="yt-rt-control-label"></span>
+      </button>`;
+    controls.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
-      setRealtimeEnabled(!ytRtEnabled);
+      const id = event.target.closest('button')?.id;
+      if (id === YT_RT_TOGGLE_ID) setRealtimeEnabled(!ytRtEnabled);
+      if (id === YT_RT_PANEL_TOGGLE_ID) toggleRealtimePanel();
     });
+    controls.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+    });
+    document.body.appendChild(controls);
   }
-  updateRealtimeToggleUi();
-  syncRealtimeToggleLayout();
-
-  syncRealtimePanelLayout();
+  syncRealtimePanelVisibility();
 
   let overlay = document.getElementById(YT_RT_OVERLAY_ID);
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.id = YT_RT_OVERLAY_ID;
+    overlay.translate = false;
     overlay.innerHTML = `
-      <button type="button" class="yt-rt-overlay__drag-handle" data-yt-rt-overlay-drag title="拖动字幕位置">⋮⋮</button>
+      <button type="button" class="yt-rt-overlay__drag-handle" data-yt-rt-overlay-drag title="拖动字幕位置" aria-label="拖动字幕位置"></button>
       <div class="yt-rt-overlay__source" data-yt-rt-source></div>
       <div class="yt-rt-overlay__translation" data-yt-rt-translation></div>
     `;
     document.body.appendChild(overlay);
     enableRealtimeOverlayDrag(overlay);
+    renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex]);
     const overlaySource = overlay.querySelector('[data-yt-rt-source]');
     overlaySource?.addEventListener('click', (event) => {
       const target = event.target;
@@ -4217,7 +4217,6 @@ function ensureRealtimeSubtitleUi() {
       startEcdictLookup(word, anchorRect, { anchorElement: target, item: ytRtItems[ytRtActiveIndex], offset: Number(target.dataset.offset) });
     });
   }
-  syncRealtimeOverlayLayout();
 }
 
 function resetLiveCaptions() {
@@ -4303,6 +4302,7 @@ function renderRealtimeSubtitleOverlay(item) {
 
 function renderRealtimeSubtitleList(pageStart, appendLive = false) {
   subtitleDownload?.refresh();
+  updateRealtimeToggleUi();
   const listEl = document.querySelector(`#${YT_RT_PANEL_ID} [data-yt-rt-list]`);
   if (!listEl) return;
   // Keep completed live rows in place so selection and scroll don't jump.
@@ -4351,8 +4351,11 @@ function renderRealtimeSubtitleList(pageStart, appendLive = false) {
     const playBtn = document.createElement('button');
     playBtn.type = 'button';
     playBtn.className = 'yt-rt-item__play';
+    const time = formatTime(item.videoTimeSeconds * 1000);
     playBtn.title = '跳转并播放';
-    playBtn.innerHTML = '<span class="yt-rt-item__play-icon">▶</span>';
+    playBtn.setAttribute('aria-label', '从 ' + time + ' 播放');
+    playBtn.innerHTML = '<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 2.5 13 8 4 13.5z"/></svg>';
+    playBtn.append(time);
     playBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       setRealtimeActiveById(item.id, true);

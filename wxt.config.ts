@@ -13,7 +13,7 @@ export default defineConfig({
   },
   manifest: {
     name: 'Book Club · 网页与字幕翻译',
-    version: '0.2.6',
+    version: '0.2.9',
     description: '使用 Book Club 查词、翻译网页和 YouTube 字幕，支持 Anki 采集。',
     permissions: ['storage', 'contextMenus', 'scripting', 'activeTab'],
     host_permissions: [
@@ -27,6 +27,7 @@ export default defineConfig({
     ],
     action: {
       default_title: 'Book Club · 网页与字幕翻译',
+      default_icon: { 16: 'icon/16.png', 32: 'icon/32.png', 48: 'icon/48.png' },
       default_popup: 'popup.html'
     },
     options_page: 'options.html',

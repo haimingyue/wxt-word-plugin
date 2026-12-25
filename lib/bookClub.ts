@@ -46,7 +46,10 @@ export async function request(base: string, path: string, body?: unknown, option
     }
     const retry = response.headers.get('Retry-After') || ''
     const retryMs = Number.isFinite(+retry) ? +retry * 1000 : Date.parse(retry) - Date.now()
-    throw new ClubError(messages[response.status] || 'Book Club 请求失败（' + response.status + '）',
+    const message = path.startsWith('/auth/sms/')
+      ? (typeof data?.detail === 'string' && data.detail) || '短信验证暂不可用，请稍后重试'
+      : messages[response.status] || 'Book Club 请求失败（' + response.status + '）'
+    throw new ClubError(message,
       response.status, Math.max(0, retryMs || 0))
   }
   if (!data || typeof data !== 'object') throw new ClubError('Book Club 响应格式异常', 502)

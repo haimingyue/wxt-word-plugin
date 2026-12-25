@@ -12,6 +12,10 @@ from api.routes import ai
 from api.routes.auth import get_current_user, get_optional_current_user
 from api.deps import get_ai_service, get_db
 from schemas.auth_schemas import LoginRequest, LoginResponse
+from schemas.sms_auth_schemas import (
+    SmsAuthenticatedResponse, SmsCompleteRequest, SmsConfigResponse, SmsStartRequest,
+    SmsStartResponse, SmsUnboundResponse,
+)
 from schemas.ai_schemas import AnalyzeSentenceResponse
 from schemas.word_lookup_history_schemas import WordLookupBatch
 from services.ecdict_lookup import _needs_rebuild, _db_path
@@ -51,7 +55,16 @@ class FixtureAI:
 
     def translate_subtitles(self, items, **_):
         time.sleep(0.15 if len(items) == 1 else 0.35)
-        return {"items": [{"id": item["id"], "text": "译文 " + item["text"]} for item in reversed(items)]}
+        sample = {
+            "Let's start with an idea atlas.": "我们从一张想法地图开始。",
+            "What happens when you explore a new topic?": "探索一个新话题时，你会怎么做？",
+            "First, focus on the main ideas.": "先把注意力放在核心观点上。",
+            "You can use a different color and shape for each idea.": "你可以用不同的颜色和形状来标记每个想法。",
+            "Then connect the ideas to each other.": "然后把这些想法联系起来。",
+            "What patterns do you see?": "你发现了什么规律？",
+            "Try making a map of your own.": "试着画一张自己的地图吧。",
+        }
+        return {"items": [{"id": item["id"], "text": sample.get(item["text"], "译文 " + item["text"])} for item in reversed(items)]}
 
     def translate_text(self, text, purpose, style="", **_):
         if purpose != "paragraph":
@@ -105,6 +118,53 @@ def login(body: LoginRequest):
     if body.captcha_id != "test" or body.captcha_code != "1234" or body.password != "fixture-only":
         raise HTTPException(403)
     return dict(access_token="fixture-token", expires_in=300, user={"id": user.id, "name": "测试用户"})
+
+
+@app.get("/auth/me")
+def me(authorization: str = Header("")):
+    return dict(id=current(authorization).id, name="测试用户", email=None)
+
+
+sms = {"enabled": True, "attempt": 0}
+
+
+@app.post("/fixture-sms")
+def toggle_sms(enabled: bool):
+    sms["enabled"] = enabled
+    return sms
+
+
+@app.get("/auth/wechat/config")
+def wechat_unavailable():
+    return {"enabled": False}
+
+
+@app.get("/auth/sms/config", response_model=SmsConfigResponse)
+def sms_config():
+    return dict(enabled=sms["enabled"], registration_enabled=sms["enabled"])
+
+
+@app.post("/auth/sms/start", response_model=SmsStartResponse)
+def start_sms(body: SmsStartRequest):
+    assert sms["enabled"] and body.purpose == "access"
+    if body.phone == "13800000002":
+        raise HTTPException(429, "短信发送过于频繁", headers={"Retry-After": "5"})
+    assert body.phone == "13800000001"
+    sms["attempt"] += 1
+    return dict(attempt_id=f"{sms['attempt']:048x}", expires_in=60, resend_after=1)
+
+
+@app.post("/auth/sms/complete", response_model=SmsAuthenticatedResponse | SmsUnboundResponse)
+def complete_sms(body: SmsCompleteRequest):
+    assert sms["enabled"] and body.attempt_id == f"{sms['attempt']:048x}"
+    if body.code == "000000":
+        return SmsUnboundResponse(phone_proof="fixture-only", expires_in=600)
+    if body.code == "123456":
+        raise HTTPException(409, "验证码已失效，请重新发送")
+    if body.code != "652013":
+        raise HTTPException(403, "短信验证码不正确")
+    return SmsAuthenticatedResponse(access_token="fixture-token", expires_in=300,
+                                    user={"id": user.id, "name": "测试用户", "email": None})
 
 
 @app.post("/me/word-lookups")

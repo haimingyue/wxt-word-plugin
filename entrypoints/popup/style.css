@@ -1,9 +1,9 @@
 body {
   width: 360px;
   margin: 0;
-  background: #f7f7fb;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  color: #1e293b;
+  background: #faf9f6;
+  font-family: 'Avenir Next', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  color: #292522;
 }
 
 .popup {
@@ -19,32 +19,26 @@ body {
 }
 
 .popup__eyebrow {
-  font-size: 12px;
+  font-size: 16px;
   font-weight: 700;
-  color: #ec4899;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: #ad4925;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .popup__title {
   margin: 4px 0 6px;
-  font-size: 28px;
+  font-size: 21px;
   line-height: 1.1;
-  color: #172554;
-}
-
-.popup__desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: #64748b;
+  color: #292522;
 }
 
 .ghost-btn,
 .soft-btn,
 .primary-btn {
   border: 0;
-  border-radius: 16px;
+  border-radius: 10px;
   cursor: pointer;
   font-size: 14px;
   font-weight: 600;
@@ -52,10 +46,11 @@ body {
 }
 
 .ghost-btn {
-  padding: 10px 14px;
+  flex: none;
+  padding: 8px 14px;
   background: #fff;
-  color: #475569;
-  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.22);
+  color: #64584e;
+  box-shadow: inset 0 0 0 1px #e7e0d8;
 }
 
 .ghost-btn:hover,
@@ -67,8 +62,8 @@ body {
 .popup__panel,
 .popup__tips {
   background: #fff;
-  border-radius: 24px;
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px #e7e0d8;
 }
 
 .popup__panel {
@@ -86,14 +81,14 @@ body {
 .panel__title {
   font-size: 16px;
   font-weight: 700;
-  color: #0f172a;
+  color: #292522;
 }
 
 .status-badge {
   padding: 4px 10px;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #475569;
+  background: #f6f2ed;
+  color: #64584e;
   font-size: 12px;
   font-weight: 600;
 }
@@ -104,8 +99,8 @@ body {
 }
 
 .status-badge.is-busy {
-  background: #fdf2f8;
-  color: #be185d;
+  background: #fff1e5;
+  color: #9f3b1b;
 }
 
 .status-badge.is-error {
@@ -122,7 +117,7 @@ body {
 }
 
 .toggle-row + .toggle-row {
-  border-top: 1px solid #eef2f7;
+  border-top: 1px solid #e7e0d8;
 }
 
 .toggle-row__content {
@@ -132,14 +127,14 @@ body {
 .toggle-row__title {
   font-size: 16px;
   font-weight: 700;
-  color: #0f172a;
+  color: #292522;
 }
 
 .toggle-row__desc {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.45;
-  color: #64748b;
+  color: #75695e;
 }
 
 .switch {
@@ -160,7 +155,7 @@ body {
   position: absolute;
   inset: 0;
   border-radius: 999px;
-  background: #d1d5db;
+  background: #b2a79b;
   transition: background 0.18s ease;
 }
 
@@ -179,7 +174,7 @@ body {
 .switch input:focus-visible + .switch__track { outline: 2px solid #a03d1d; outline-offset: 2px; }
 
 .switch input:checked + .switch__track {
-  background: #ec4899;
+  background: #ad4925;
 }
 
 .switch input:checked + .switch__track + .switch__thumb {
@@ -194,23 +189,23 @@ body {
 
 .primary-btn {
   width: 100%;
-  padding: 16px 18px;
-  background: #ec4899;
+  padding: 13px 16px;
+  background: #ad4925;
   color: #fff;
-  box-shadow: 0 12px 24px rgba(236, 72, 153, 0.28);
+  box-shadow: 0 3px 8px #ad492522;
 }
 
 .primary-btn.is-restoring {
-  background: #475569;
+  background: #64584e;
   box-shadow: 0 12px 24px rgba(71, 85, 105, 0.24);
 }
 
 .soft-btn {
   width: 100%;
   padding: 12px 14px;
-  background: #f8fafc;
-  color: #334155;
-  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.22);
+  background: #f6f2ed;
+  color: #51463d;
+  box-shadow: inset 0 0 0 1px #e7e0d8;
 }
 
 .ghost-btn:disabled,
@@ -235,13 +230,13 @@ body {
 
 .tips__label {
   font-size: 12px;
-  color: #94a3b8;
+  color: #75695e;
 }
 
 .tips__value {
   font-size: 13px;
   line-height: 1.45;
-  color: #334155;
+  color: #51463d;
 }
 
 .page-progress {
@@ -251,7 +246,7 @@ body {
   margin: 10px 2px 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #475569;
+  color: #64584e;
   font-variant-numeric: tabular-nums;
 }
 
@@ -261,7 +256,12 @@ body {
   border: 0;
   border-radius: 8px;
   padding: 5px 10px;
-  color: #9d174d;
-  background: #fdf2f8;
+  color: #a14220;
+  background: #fff1e5;
   cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popup * { transition: none; }
+  .popup button:hover { transform: none; }
 }
