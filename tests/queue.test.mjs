@@ -142,6 +142,19 @@ test('a stale response cannot publish an incomplete translation', async () => {
   d.queue.reset();
 });
 
+test('rejected personal model stops subtitle retries and further prefetch', async () => {
+  const d = driver(timeline(100));
+  d.update(0);
+  const started = d.calls.length;
+  d.calls[0].reject(Object.assign(new Error('invalid model'), { status: 400, code: 'configuration' }));
+  await Promise.resolve();
+  d.advance(25000);
+  d.update(60);
+  assert.equal(d.calls.length, started);
+  assert.equal(d.errors.at(-1), 'invalid model');
+  d.queue.reset();
+});
+
 test('rate limit backs off globally, quota exhaustion halts until account reset', async () => {
   const d = driver(timeline(100));
   d.update(0);

@@ -1,4 +1,5 @@
 """Isolated smoke server. Use the project's real routes and dictionary, no login DB or AI calls."""
+import json
 import re
 import sys
 from pathlib import Path
@@ -7,6 +8,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import JSONResponse
 import uvicorn
 from api.routes import ai
 from api.routes.auth import get_current_user, get_optional_current_user
@@ -25,6 +27,7 @@ app = FastAPI()
 events = []
 page_requests = []
 context_requests = []
+direct_requests = []
 user = SimpleNamespace(id="fixture", target_vocab_mode="coca_rank", target_vocab_value="10000")
 
 
@@ -32,6 +35,59 @@ def current(authorization: str = Header("")):
     if authorization != "Bearer fixture-token":
         raise HTTPException(401)
     return user
+
+
+@app.get("/fixture-direct")
+def fixture_direct():
+    return direct_requests
+
+
+@app.post("/gateway/v1/chat/completions")
+def direct_chat(body: dict, authorization: str = Header("")):
+    if authorization != "Bearer fixture-custom":
+        # Deliberately echo the fake credential to exercise error sanitization.
+        return JSONResponse({"error": {"message": f"Invalid key: {authorization}"}}, status_code=401)
+    messages = body["messages"]
+    prompt = messages[-1]["content"]
+    model = body.get("model")
+    text = prompt.split("\n\n正文\n")[-1]
+    parts = re.findall(r"【P\d+】", text)
+    direct_requests.append([model, len(parts) or 1])
+    if model == "empty-credit":
+        return JSONResponse({"error": {"code": "insufficient_quota"}}, status_code=429)
+    if model == "partial" and "Story number 7." in text:
+        raise HTTPException(400, "Model rejected")
+    if model not in ("fixture/model", "partial"):
+        raise HTTPException(400, "Unexpected model")
+    if messages == [{"role": "user", "content": "Reply only: OK"}]:
+        result = "OK"
+    elif "Story number" in text:
+        result = "\n".join(part + "这是故事的一个片段。" for part in parts)
+    elif "I run and run into a friend" in text:
+        result = "偶遇"
+    elif "dictionary_meanings" in text:
+        data = json.loads(text)
+        assert data["before"] == "😀 I run and " and data["target"] == "run"
+        assert data["after"] == " into a friend every day." and data["dictionary_meanings"]
+        assert "依据" in messages[0]["content"]
+        result = "释义：偶遇\n依据：第二个 run 与 into a friend 搭配，表示偶然遇见朋友。"
+    elif "The last train arrived." in text:
+        result = "末班车到了。我们一起走回家。"
+    elif "Custom word." in prompt:
+        result = "直连释义"
+    elif "【P1】First page.\n【P2】Next page." in prompt:
+        result = "【P1】直连第一页\n【P2】直连下一页"
+    elif "Custom caption." in prompt:
+        result = '{"items":[{"id":"cue","text":"直连字幕"}]}'
+    elif prompt == "Custom sentence.":
+        result = "直连整句"
+    elif prompt == "Custom analysis.":
+        result = '{"segments":[],"notes":[],"translation":"直连解析"}'
+    elif "We get by." in prompt:
+        result = '{"is_phrase":true,"phrase":"get by","meaning":"直连短语"}'
+    else:
+        raise HTTPException(400, "Unexpected chat prompt")
+    return {"choices": [{"message": {"role": "assistant", "content": result}, "finish_reason": "stop"}]}
 
 
 class FixtureAI:

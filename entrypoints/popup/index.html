@@ -10,7 +10,13 @@
     <main class="popup">
       <section class="popup__hero">
         <div>
-          <div class="popup__eyebrow"><img src="/icon/96.png" alt="" width="32" height="32" />Book Club</div>
+          <a class="popup__eyebrow" href="https://english.tlpy8.com/tools/" target="_blank" rel="noopener noreferrer"
+             title="访问官网，下载英语指北客户端（在新标签页打开）">
+            <img src="/icon/96.png" alt="" width="32" height="32" />Book Club
+            <span>官网与下载<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M3.5 12.5l9-9m-8 0h8v8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg></span>
+          </a>
           <h1 class="popup__title">网页与字幕翻译</h1>
         </div>
         <button id="btn-options" class="ghost-btn" type="button" title="账号登录、翻译和 Anki 设置">设置</button>
@@ -19,7 +25,7 @@
       <section class="popup__panel">
         <div class="panel__header">
           <span class="panel__title">快捷开关</span>
-          <span id="status-badge" class="status-badge">待命</span>
+          <span id="status-badge" role="status" class="status-badge">正在读取…</span>
         </div>
 
         <label class="toggle-row" for="toggle-selection-meaning">
@@ -46,23 +52,26 @@
           </span>
         </label>
 
+        <div class="service-row">
+          <span id="service-label">正在检查翻译设置…</span>
+          <button id="btn-edit-service" data-section="translation" hidden>修改配置</button>
+        </div>
         <div class="primary-actions">
-          <button id="btn-translate-page" class="primary-btn" type="button">翻译整页 · 中英对照</button>
+          <button id="btn-login" class="primary-btn" data-section="account" hidden>登录 Book Club</button>
+          <button id="btn-personal" class="soft-btn" data-section="personal" hidden>使用个人 Key</button>
+          <button id="btn-translate-page" class="primary-btn" type="button" hidden>翻译整页 · 中英对照</button>
         </div>
 
         <div class="page-progress">
-          <span id="page-state" role="status">优先翻译当前屏幕，再继续翻译整页。</span>
+          <span id="page-state" role="status"></span>
           <button type="button" id="btn-retry-page" hidden>重试</button>
-        </div>
-        <div class="secondary-actions">
-          <button id="btn-ping" class="soft-btn" type="button">测试 AnkiConnect</button>
         </div>
       </section>
 
       <section class="popup__tips">
         <div class="tips__item">
-          <div class="tips__label">整页翻译</div>
-          <div class="tips__value">网页中的英文会分批发送给当前 AI 服务并使用额度。可随时停止并恢复原文。</div>
+          <div class="tips__value">整页翻译会分批发送网页英文给当前服务，并使用 AI 额度。你可以随时停止并恢复原文。</div>
+          <button id="btn-ping" type="button">测试 AnkiConnect</button>
         </div>
       </section>
     </main>

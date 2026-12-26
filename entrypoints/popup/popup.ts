@@ -6,6 +6,20 @@ const starsToggleEl = document.getElementById('toggle-paragraph-stars');
 const translatePageBtn = document.getElementById('btn-translate-page');
 const optionsBtn = document.getElementById('btn-options');
 const pingBtn = document.getElementById('btn-ping');
+const serviceLabel = document.getElementById('service-label');
+const editServiceBtn = document.getElementById('btn-edit-service');
+const loginBtn = document.getElementById('btn-login');
+const personalBtn = document.getElementById('btn-personal');
+let service = { ready: false };
+
+for (const button of document.querySelectorAll('[data-section]')) {
+  button.addEventListener('click', async () => {
+    const result = await chrome.runtime.sendMessage({
+      type: 'club-open-settings', payload: { section: button.dataset.section }
+    }).catch(() => null);
+    if (!result?.success) setStatus('设置打开失败', 'error');
+  });
+}
 
 const DEFAULT_PREFS = {
   selectionMeaningEnabled: true,
@@ -81,8 +95,10 @@ async function runPageAction(type) {
     const response = await sendMessageToActiveTab({ type });
     if (!response?.success) throw new Error(response?.message || '操作失败');
     Object.assign(popupState, response);
-    setStatus(type === 'extension-restore-page' ? '已恢复原文' : '已开启对照', 'success');
+    if (type === 'extension-restore-page') setStatus('已恢复原文');
+    else showProgress();
   } catch (error) {
+    await readService();
     setStatus(error.message, 'error');
   } finally {
     pendingAction = false;
@@ -101,14 +117,38 @@ function scheduleProgress(current) {
       return;
     }
     Object.assign(popupState, result);
+    if (!popupState.pageTranslated) await readService();
+    showProgress();
     renderPopupState();
     scheduleProgress(current);
   }, popupState.pageTranslationInFlight ? 500 : 1500);
 }
 
+async function readService() {
+  service = await chrome.runtime.sendMessage({ type: 'club-ready' });
+  if (!service?.success) throw new Error('无法读取翻译设置');
+  serviceLabel.textContent = !service.ready ? '词典可用 · 翻译待设置'
+    : [service.label, service.model].filter(Boolean).join(' · ');
+  serviceLabel.title = serviceLabel.textContent;
+  editServiceBtn.hidden = !service.ready;
+}
+
+function showProgress() {
+  const { pageTranslated, count, total, failed, error, pageTranslationInFlight } = popupState;
+  if (!pageTranslated) return setStatus(service.ready ? '待命' : '翻译待设置');
+  if (error) return setStatus('翻译已暂停', 'error');
+  if (!total) return setStatus('等待英文内容');
+  if (pageTranslationInFlight) return setStatus('翻译中', 'busy');
+  if (failed) return setStatus(count ? '部分失败' : '翻译失败', 'error');
+  if (count === total) return setStatus('翻译完成', 'success');
+}
+
 async function initPopup() {
-  const current = revision;
+  clearTimeout(progressTimer);
+  const current = ++revision;
   setStatus('正在读取页面状态...', 'busy');
+  await readService();
+  renderPopupState();
   const response = await sendMessageToActiveTab({ type: 'extension-get-state' });
   if (current !== revision) return;
   if (!response?.success) {
@@ -118,26 +158,38 @@ async function initPopup() {
   Object.assign(popupState, response);
   renderPopupState();
   scheduleProgress(current);
-  setStatus('待命');
+  showProgress();
 }
 
 function renderPopupState() {
-  const { prefs, pageTranslated, pageTranslationInFlight, total, count, failed, error } = popupState;
+  const { prefs, pageTranslated, pageTranslationInFlight, total, count, failed, error, setup } = popupState;
   selectionToggleEl.checked = prefs.selectionMeaningEnabled !== false;
   starsToggleEl.checked = prefs.paragraphStarsEnabled !== false;
+  const needsSetup = !service.ready && !pageTranslated;
+  loginBtn.hidden = personalBtn.hidden = !needsSetup;
+  translatePageBtn.hidden = needsSetup;
   translatePageBtn.disabled = retryPageBtn.disabled = pendingAction;
   translatePageBtn.classList.toggle('is-restoring', pageTranslated);
   translatePageBtn.textContent = !pageTranslated ? '翻译整页 · 中英对照'
-    : pageTranslationInFlight ? '停止翻译并恢复原文' : '恢复原文';
-  retryPageBtn.hidden = !pageTranslated || (!failed && !error);
-  pageStateEl.textContent = !pageTranslated ? '优先翻译当前屏幕，再继续翻译整页。'
-    : error ? error
+    : pageTranslationInFlight ? '停止翻译并恢复原文' : !total ? '退出等待' : '恢复原文';
+  retryPageBtn.hidden = !pageTranslated || (!failed && !error) || !service.ready;
+  retryPageBtn.textContent = error ? '继续翻译' : '重试失败段落';
+  if (setup === 'account' || setup === 'usage') editServiceBtn.dataset.section = 'account';
+  else editServiceBtn.dataset.section = service.direct ? 'personal' : 'translation';
+  editServiceBtn.textContent = editServiceBtn.dataset.section === 'account' ? '查看账号' : '修改配置';
+  pageStateEl.textContent = needsSetup ? (service.direct ? service.message : '设置后回到原段落，点星标即可翻译。')
+    : !pageTranslated ? '优先翻译当前屏幕，再继续翻译整页。'
+    : error ? (count ? '已译 ' + count + ' / ' + total + ' 段。' : '') + error
     : !total ? '尚未找到可翻译的英文，正在等待页面内容。'
     : (pageTranslationInFlight ? '翻译中' : '已翻译') + ' ' + count + ' / ' + total + ' 段' +
       (failed ? '，' + failed + ' 段失败' : '');
 }
 
-initPopup().catch(error => setStatus(error.message || '初始化失败', 'error'));
+const refresh = () => initPopup().catch(error => setStatus(error.message || '初始化失败', 'error'));
+refresh();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.clubSession || changes.clubSettings)) refresh();
+});
 
 function setStatus(text, type = '') {
   statusBadgeEl.textContent = text || '待命';

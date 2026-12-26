@@ -16,6 +16,8 @@ export default defineConfig({
     version: '0.2.9',
     description: '使用 Book Club 查词、翻译网页和 YouTube 字幕，支持 Anki 采集。',
     permissions: ['storage', 'contextMenus', 'scripting', 'activeTab'],
+    // The options page requests only the host selected by the user.
+    optional_host_permissions: ['https://*/*', 'http://localhost/*'],
     host_permissions: [
       'http://127.0.0.1/*',
       'https://api.deepseek.com/*',

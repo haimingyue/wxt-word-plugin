@@ -110,6 +110,14 @@ body:has(> #deepseek-meaning-panel.bc-lookup.has-range:not(.is-expanded)) ::sele
   &:not(.is-expanded) .bc-menu [data-close] { grid-column: 1 / -1; border-top: 1px solid #eee4d9; }
   & .bc-row { display: flex; align-items: baseline; gap: 9px; font-weight: 550; margin: 4px 0; }
   & .bc-row > span:first-child { flex: none; color: #78695b; font-size: 12px; }
+  & [data-setup]:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  & :is([data-setup], [data-translation]) button {
+    font-size: 12px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: #fff1e5;
+    color: #90391c;
+  }
   &:not(.is-expanded) :is([data-brief], [data-meaning]) {
     display: -webkit-box;
     overflow: hidden;
@@ -132,6 +140,14 @@ body:has(> #deepseek-meaning-panel.bc-lookup.has-range:not(.is-expanded)) ::sele
   & [data-details] { min-height: 36px; margin-left: auto; color: #a03d1d; font-weight: 650; gap: 3px; }
   & [data-details]:hover:enabled { background: transparent; text-decoration: underline; }
   & [data-feedback] { font-size: 13px; padding: 4px 0 8px; color: #854117; }
+  & [data-anki-target] {
+    padding: 4px 10px 8px;
+    border-top: 1px solid #eee4d9;
+    max-height: 138px;
+    overflow: auto;
+    font-size: 13px;
+  }
+  & [data-anki-target] button { min-height: 32px; padding: 3px 8px; color: #a03d1d; }
 
   &::backdrop { background: rgba(40, 33, 24, .34); }
   &.is-expanded {
@@ -244,7 +260,7 @@ body:has(> #deepseek-meaning-panel.bc-lookup.has-range:not(.is-expanded)) ::sele
     color: inherit;
   }
   &.is-expanded .bc-actions small { display: block; font-size: 11px; font-weight: 450; opacity: .87; }
-  &.is-expanded .bc-actions [data-send-anki] { order: -1; color: #fff; background: #be4812; border-color: #be4812; }
+  &.is-expanded .bc-actions [data-send-anki] { color: #fff; background: #be4812; border-color: #be4812; }
   &.is-expanded .bc-actions [data-send-anki]:hover:enabled { background: #a23b0e; }
   &.is-expanded [data-phrase] { background: #f6f3ef; color: #655e56; }
   &.is-expanded [data-feedback] { text-align: center; }
@@ -285,6 +301,7 @@ body:has(> #deepseek-meaning-panel.bc-lookup.has-range:not(.is-expanded)) ::sele
   & [data-original] {
     margin: 6px 0;
     font: 17px/1.55 Georgia, serif;
+    white-space: pre-line;
     max-height: 25vh;
     overflow: auto;
   }

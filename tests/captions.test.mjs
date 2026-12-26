@@ -67,6 +67,55 @@ test('late punctuation splits the middle of an unfinished window', () => {
     ['Here we go.', 'Next comes the example!']);
 });
 
+test('unpunctuated transcript restores thoughts across rows, with a distinct seek time per sentence', () => {
+  const rows = [
+    { time: '0:00', text: 'to include all of these aspects all five of these this will maximize the reusability of the information in your knowledge graph in earlier videos i’ve already talked about' },
+    { time: '0:14', text: 'the application of time in your knowledge graph i introduced the obsidian map view plugin as well as i showed you this idea about the fantasy maps of content' },
+    { time: '0:27', text: 'when it comes to time there are many ways to represent time in a knowledge graph it could be as simple as integrating your calendar into the knowledge graph' },
+    { time: '0:40', text: 'but it could also involve the use of various timelines' }
+  ];
+  const items = transcriptTimeline(rows, 45, 'sample');
+  assert.deepEqual(sources(items), [
+    'to include all of these aspects all five of these',
+    'this will maximize the reusability of the information in your knowledge graph',
+    'in earlier videos i’ve already talked about the application of time in your knowledge graph',
+    'i introduced the obsidian map view plugin',
+    'as well as i showed you this idea about the fantasy maps of content',
+    'when it comes to time there are many ways to represent time in a knowledge graph',
+    'it could be as simple as integrating your calendar into the knowledge graph',
+    'but it could also involve the use of various timelines'
+  ]);
+  assert.equal(sources(items).join(' '), rows.map(row => row.text).join(' '));
+  assert.equal(cueAt(items, 14), 2);
+  for (const [i, item] of items.entries()) {
+    assert(item.endTimeSeconds > item.videoTimeSeconds);
+    assert.equal(cueAt(items, item.videoTimeSeconds), i);
+    const pausedSeek = Math.trunc(item.videoTimeSeconds * 1e6) / 1e6;
+    assert.equal(cueAt(items, pausedSeek), i);
+    if (i) assert.equal(cueAt(items, item.videoTimeSeconds - 0.001), i - 1);
+  }
+});
+
+test('word timing and topic changes split speech without splitting an embedded clause', () => {
+  const source = 'here is my first drawing pencils are useful tools';
+  const items = sentenceTimeline([{ source, videoTimeSeconds: 7, endTimeSeconds: 12,
+    offsets: [0, 0.2, 0.4, 0.6, 1, 2.5, 3, 3.2, 3.7] }], 'timed');
+  assert.deepEqual(sources(items), ['here is my first drawing', 'pencils are useful tools']);
+  assert.equal(items[1].videoTimeSeconds, 9.5);
+  assert.deepEqual(split(['today i want to show you how i use a camera',
+    'for example we can take a photo of the street']), [
+    'today i want to show you how i use a camera', 'for example we can take a photo of the street'
+  ]);
+  assert.deepEqual(split(['the first thing i want to show you is how i use the app to organize all of my tasks']),
+    ['the first thing i want to show you is how i use the app to organize all of my tasks']);
+});
+
+test('a final live ASR window can contain several thoughts without punctuation', () => {
+  const reader = createCaptionReader({ live: true });
+  reader.push({ source: 'this is a test this is another one here is the last one', videoTimeSeconds: 2 });
+  assert.deepEqual(sources(reader.flush()), ['this is a test', 'this is another one', 'here is the last one']);
+});
+
 test('a brief retained VTT line and one-word overlap do not repeat the ending', () => {
   const rows = sentenceTimeline([cue('Now it makes sense.', 0),
     { source: 'makes sense.', videoTimeSeconds: 2, endTimeSeconds: 2.01 },

@@ -2,8 +2,9 @@ import { formatTime } from '../../book-club/src/features/movie/subtitles.ts';
 import { createPageTranslation } from '../lib/pageTranslation.js';
 import { exclude, pageUI } from '../lib/pageBlocks.js';
 import { createParagraphStars } from '../lib/paragraphStars.js';
-import { createReadingTranslation, selectionKind } from '../lib/readingTranslation.js';
+import { createReadingTranslation, readingSelectionText, selectionKind } from '../lib/readingTranslation.js';
 import { mountSubtitleDownload } from '../lib/subtitleDownload.js';
+import { controlsHeight, createCaptionLayout } from '../lib/captionLayout.js';
 import { createCaptionReader, sentenceTimeline, segmentOffsets } from '../lib/captionSentences.js';
 import { createSubtitleQueue, cueAt } from '../lib/subtitleQueue.js';
 import { watchTranscript } from '../lib/youtubeTranscript.js';
@@ -25,7 +26,6 @@ const TOAST_ID = 'anki-example-toast';
 const MEANING_PANEL_ID = 'deepseek-meaning-panel';
 const MEANING_MAX_LEN = 64;
 const AUDIO_WAVES_ICON = chrome.runtime.getURL('assets/audio-waves.png');
-const AUTO_POPUP_COOLDOWN_MS = 600;
 const YT_RT_PANEL_ID = 'yt-rt-translate-panel';
 const YT_RT_OVERLAY_ID = 'yt-rt-translate-overlay';
 const YT_RT_CONTROLS_ID = 'yt-rt-player-controls';
@@ -52,6 +52,7 @@ const YT_RT_FULL_TRANSCRIPT_RETRY_MS = 5000;
 const YT_RT_FULL_TRANSCRIPT_RETRY_HTML_MS = 12000;
 const YT_RT_FULL_TRANSCRIPT_RETRY_NO_SUB_MS = 45000;
 const YT_RT_FULL_TRANSCRIPT_RETRY_FAIL_MS = 10000;
+const YT_RT_TRANSCRIPT_TIMEOUT_MS = 15000;
 const YT_RT_FLAG_RIGHT_PANEL_SHOW_TRANSLATION_KEY = 'ytRtRightPanelShowTranslation';
 /**
  * Message protocol:
@@ -60,9 +61,9 @@ const YT_RT_FLAG_RIGHT_PANEL_SHOW_TRANSLATION_KEY = 'ytRtRightPanelShowTranslati
  * `yt-load-subtitles`: content -> background (includes `pageContext`)
  */
 let preferredTtsAccent = 'us';
-let lastAutoPopupSelection = '';
-let lastAutoPopupAt = 0;
-let selectionMeaningEnabled = false;
+let pendingAutoPopup = 0;
+let pendingPrefs;
+let selectionMeaningEnabled;
 let paragraphStarsEnabled = false;
 const pageLookups = createPageLookups();
 const translationTransport = {
@@ -74,7 +75,7 @@ const translationTransport = {
 };
 const pageTranslation = createPageTranslation(translationTransport);
 const reading = createReadingTranslation(translationTransport);
-const stars = createParagraphStars(reading.translate);
+const stars = createParagraphStars(reading.translate, addSetupActions);
 let ytRtObserver = null;
 let ytRtRouteKey = '';
 let ytRtDebounceTimer = 0;
@@ -92,6 +93,7 @@ let ytRtItems = [];
 // in memory for this video's download, including their eventual translations.
 const liveArchive = [];
 let subtitleDownload;
+let captionLayout;
 let ytRtStatusText = '等待字幕...';
 let ytRtActiveItemId = '';
 let ytRtActiveIndex = -1;
@@ -109,7 +111,8 @@ let ytRtLastPlaybackSeconds = -1;
 let ytRtLastVideoPausedState = null;
 const ytRtPlayerResponseCache = new Map();
 const ytRtCaptionTrackCache = new Map();
-const ytRtFullTranscriptInflightByVideo = new Map();
+let pendingTranscript = null;
+let subtitleLoadNotice = '';
 const ytCaptionTrackWaiters = [];
 const ytCaptionBridgeFetchWaiters = new Map();
 let ytCaptionBridgeInitialized = false;
@@ -121,7 +124,6 @@ const ytRtHtmlRetryAtByVideo = new Map();
 const ytRtSubtitleBlockedUntilByVideo = new Map();
 const ytRtNextFullTranscriptTryAtByVideo = new Map();
 let ytRtOverlayPos = null;
-const ytRtFullTranscriptKickoffByVideo = new Map();
 
 let meaningRequestId = 0;
 let translationRequestId = 0;
@@ -147,16 +149,36 @@ function cueCacheKey(video, item) {
 function reportSubtitleError(message) {
   if (message === translationNotice) return;
   translationNotice = message;
-  const status = document.querySelector('#' + YT_RT_PANEL_ID + ' [data-yt-status]');
-  if (status && status.textContent !== message) status.textContent = message;
+  updateSubtitleLoadUi();
   if (ytRtActiveIndex >= 0 && ytRtEnabled) renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex]);
+}
+
+function updateSubtitleLoadUi() {
+  const panel = document.getElementById(YT_RT_PANEL_ID);
+  const button = panel?.querySelector('[data-yt-rt-load-cc]');
+  if (!button) return;
+  const label = pendingTranscript
+    ? (ytRtItems.length ? '刷新中…' : '加载中…')
+    : (ytRtItems.length ? '刷新字幕' : '加载字幕');
+  if (button.textContent !== label) button.textContent = label;
+  button.disabled = !!pendingTranscript;
+  const status = panel.querySelector('[data-yt-status]');
+  const message = [subtitleLoadNotice, translationNotice].filter(Boolean).join(' ');
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function finishTranscriptLoad(notice = '') {
+  clearTimeout(pendingTranscript?.timer);
+  pendingTranscript = null;
+  subtitleLoadNotice = notice;
+  updateSubtitleLoadUi();
 }
 
 const translations = createSubtitleQueue({
   async send(requestId, batch) {
     const response = await safeSendMessageAsync({ type: 'club-subtitles', payload: { requestId, batch } });
     if (!response?.success) throw Object.assign(new Error(response?.message || '字幕翻译失败'), {
-      status: response?.status, retryMs: response?.retryMs
+      status: response?.status, retryMs: response?.retryMs, code: response?.code
     });
     return response.items;
   },
@@ -190,8 +212,7 @@ function resetTranslations() {
   ytRtCanTranslate = null;
   readyPromise = null;
   ytRtLoadingPromise = null;
-  ytRtFullTranscriptInflightByVideo.clear();
-  ytRtFullTranscriptKickoffByVideo.clear();
+  finishTranscriptLoad();
   ytRtNextFullTranscriptTryAtByVideo.clear();
 }
 
@@ -325,20 +346,50 @@ function syncStars() {
   stars.setEnabled(paragraphStarsEnabled && !pageTranslation.state().pageTranslated);
 }
 
-async function loadExtensionPrefs(payload) {
-  const prefs = await safeSendMessageAsync({ type: 'club-prefs', payload });
-  if (!prefs?.success) throw new Error('读取划译设置失败');
-  applyReadingPrefs(prefs);
-  return { selectionMeaningEnabled, paragraphStarsEnabled };
+function addSetupActions(container, setup) {
+  const choices = setup === 'account'
+    ? [['account', '登录 Book Club'], ['personal', '使用个人 Key']]
+    : setup === 'usage' ? [['account', '查看账号'], ['personal', '使用个人 Key']]
+    : [['personal', '修改配置']];
+  for (const [section, label] of choices) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      event.stopPropagation();
+      safeSendMessage({ type: 'club-open-settings', payload: { section } }, (res, err) => {
+        if (err || !res?.success) showToast('无法打开设置，请从插件弹窗进入');
+      });
+    });
+    container.append(button);
+  }
+}
+
+function loadExtensionPrefs(payload) {
+  if (!payload && pendingPrefs) return pendingPrefs;
+  const request = safeSendMessageAsync({ type: 'club-prefs', payload }).then(prefs => {
+    if (!prefs?.success) throw new Error('读取划译设置失败');
+    // A settings broadcast or a later change takes precedence over a slow read.
+    if (pendingPrefs === request) applyReadingPrefs(prefs);
+    return { selectionMeaningEnabled, paragraphStarsEnabled };
+  }).finally(() => {
+    if (pendingPrefs === request) pendingPrefs = null;
+  });
+  pendingPrefs = request;
+  return request;
 }
 
 function applyReadingPrefs(prefs) {
+  pendingPrefs = null;
   selectionMeaningEnabled = prefs.selectionMeaningEnabled !== false;
+  if (!selectionMeaningEnabled) cancelAutoPopup();
   paragraphStarsEnabled = prefs.paragraphStarsEnabled !== false;
   syncStars();
 }
 
 function clearReading() {
+  cancelAutoPopup();
   removeMeaningPanel();
   stars.setEnabled(false);
   reading.clear();
@@ -410,11 +461,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return;
   }
   if (msg?.type === 'club-account-changed') {
+    const pending = stars.pending();
     cueTranslations.clear();
     pageLookups.clear();
     clearReading();
-    pageTranslation.stop();
+    if (msg.keepPage) pageTranslation.settingsChanged();
+    else pageTranslation.stop();
     syncStars();
+    if (pending) {
+      safeSendMessage({ type: 'club-ready' }, response => {
+        if (response?.ready) stars.offerResume(pending);
+      });
+    }
     if (isYouTubeRuntimePage()) {
       resetTranslations();
       liveArchive.length = 0;
@@ -472,18 +530,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
-  const pageActions = {
-    'extension-translate-page': () => {
+  if (msg?.type === 'extension-translate-page' || msg?.type === 'extension-retry-page') {
+    safeSendMessageAsync({ type: 'club-ready' }).then(service => {
+      if (!service?.ready) {
+        sendResponse({ success: false, message: service?.message || '请先设置翻译服务' });
+        return;
+      }
       stars.setEnabled(false);
-      try { return pageTranslation.start(); }
-      finally { syncStars(); }
-    },
+      try {
+        const run = msg.type === 'extension-retry-page' ? pageTranslation.retry : pageTranslation.start;
+        sendResponse({ success: true, ...run(service.direct) });
+      } finally { syncStars(); }
+    }).catch(err => sendResponse({ success: false, message: normalizeExtensionError(err) }));
+    return true;
+  }
+  const pageActions = {
     'extension-restore-page': () => {
       const state = pageTranslation.stop();
       syncStars();
       return state;
     },
-    'extension-retry-page': pageTranslation.retry,
     'extension-page-progress': pageTranslation.state
   };
   if (Object.hasOwn(pageActions, msg?.type)) {
@@ -519,7 +585,7 @@ async function startCapture(prefilledSelection) {
   openPanel(data);
 }
 
-async function startMeaningCapture(prefilledSelection) {
+function startMeaningCapture(prefilledSelection) {
   const selected = (prefilledSelection || getSelectionText()).trim();
   if (!selected) {
     showToast('请先选中一个单词');
@@ -536,7 +602,7 @@ async function startMeaningCapture(prefilledSelection) {
   const word = selected;
   const { sentence, targetStart } = isSentenceSelection ? { sentence: word } : extractContext(word);
   const rect = getSelectionRect(window.getSelection());
-  openMeaningPanel(
+  return openMeaningPanel(
     {
       word,
       sentence,
@@ -560,16 +626,34 @@ async function startMeaningCapture(prefilledSelection) {
 }
 
 function initAutoPopupOnSelection() {
-  let timer;
-  const trigger = event => {
+  // Observe the gesture before site handlers can stop propagation. A drag can
+  // end on the paragraph star, while a click starting on the star belongs to it.
+  let startedOnPage = false;
+  window.addEventListener('mousedown', event => {
+    if (!event.isTrusted) return;
+    cancelAutoPopup();
+    startedOnPage = event.button === 0 && !isEventInsideExtensionUi(event);
+    const panel = document.getElementById(MEANING_PANEL_ID);
+    if (panel && !panel.contains(event.target)) removeMeaningPanel();
+  }, true);
+  window.addEventListener('mouseup', event => {
+    if (!event.isTrusted || event.button !== 0 || !startedOnPage) return;
+    startedOnPage = false;
+    if (isEventInsideExtensionUi(event) && !event.target.closest('.bc-paragraph-star')) return;
+    scheduleAutoPopup(0);
+  }, true);
+  window.addEventListener('keydown', event => {
+    if (event.isTrusted && event.key === 'Escape') cancelAutoPopup();
+  }, true);
+  window.addEventListener('keyup', event => {
     if (!event.isTrusted || isEventInsideExtensionUi(event)) return;
-    if (event.type === 'mouseup' && event.button !== 0) return;
-    if (event.type === 'keyup' && event.key !== 'Shift' && !event.shiftKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(maybeAutoPopupMeaning, event.type === 'keyup' ? 120 : 0);
-  };
-  document.addEventListener('mouseup', trigger);
-  document.addEventListener('keyup', trigger);
+    if (event.key === 'Shift' || (event.shiftKey && event.key !== 'Escape')) scheduleAutoPopup(120);
+  }, true);
+}
+
+function cancelAutoPopup() {
+  clearTimeout(pendingAutoPopup);
+  pendingAutoPopup = 0;
 }
 
 function isEventInsideExtensionUi(event) {
@@ -586,12 +670,8 @@ function isEventInsideExtensionUi(event) {
   return Boolean(target.closest(selector));
 }
 
-function maybeAutoPopupMeaning() {
-  if (!selectionMeaningEnabled) return;
-  if (document.getElementById(MEANING_PANEL_ID)) return;
-  const selection = window.getSelection();
-  if (!selection || selection.isCollapsed) return;
-  if (selection.rangeCount < 1) return;
+function readAutoSelection(selection) {
+  if (!selection?.rangeCount || selection.isCollapsed) return;
   const range = selection.getRangeAt(0);
   const element = node => node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
   const start = element(range.startContainer);
@@ -599,8 +679,8 @@ function maybeAutoPopupMeaning() {
   if (!start || !end || start.closest(exclude) || end.closest(exclude) ||
       start.isContentEditable || end.isContentEditable) return;
 
-  const selected = selection.toString().replace(/\s+/g, ' ').trim();
-  if (!selected || selected.length > 2000) return;
+  const selected = readingSelectionText(selection.toString());
+  if (!selected) return;
   if (start !== end || range.commonAncestorContainer.nodeType !== Node.TEXT_NODE) {
     const fragment = range.cloneContents();
     fragment.querySelectorAll('.bc-paragraph-star').forEach(node => node.remove());
@@ -609,16 +689,40 @@ function maybeAutoPopupMeaning() {
   const line = canLookupExpression(selected) && start.closest('p,li,blockquote,div,dd,figcaption,[role="paragraph"]');
   const wholeLine = line && line.contains(end) && line.innerText?.replace(/\s+/g, ' ').trim() === selected;
   const kind = selectionKind(selected, wholeLine);
-  if (!kind) return;
+  if (kind) return { selected, kind };
+}
 
-  const now = Date.now();
-  if (selected === lastAutoPopupSelection && now - lastAutoPopupAt < AUTO_POPUP_COOLDOWN_MS) {
-    return;
-  }
-  lastAutoPopupSelection = selected;
-  lastAutoPopupAt = now;
-  if (kind === 'sentence') startSentenceTranslation(selected);
-  else startMeaningCapture(selected);
+function scheduleAutoPopup(delay) {
+  cancelAutoPopup();
+  if (selectionMeaningEnabled === false) return;
+  const selection = window.getSelection();
+  const choice = readAutoSelection(selection);
+  if (!choice) return;
+  const { selected, kind } = choice;
+
+  // Selection and Range are live. Recheck the endpoints and privacy filters
+  // after the delay, even if the page still shows exactly the same text.
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  const isCurrent = () => selection.anchorNode === anchorNode && selection.anchorOffset === anchorOffset &&
+    selection.focusNode === focusNode && selection.focusOffset === focusOffset &&
+    readAutoSelection(selection)?.selected === selected;
+  const timer = setTimeout(async () => {
+    if (selectionMeaningEnabled === undefined) {
+      try { await loadExtensionPrefs(); }
+      catch (error) {
+        if (pendingAutoPopup === timer && isCurrent()) showToast(normalizeExtensionError(error));
+        return;
+      }
+    }
+    if (pendingAutoPopup !== timer) return;
+    pendingAutoPopup = 0;
+    if (!selectionMeaningEnabled || !isCurrent()) return;
+    const current = document.getElementById(MEANING_PANEL_ID);
+    if (current && (!current._isCurrentSelection || current._isCurrentSelection() || current.matches(':modal'))) return;
+    const panel = kind === 'sentence' ? startSentenceTranslation(selected) : startMeaningCapture(selected);
+    if (panel) panel._isCurrentSelection = isCurrent;
+  }, delay);
+  pendingAutoPopup = timer;
 }
 
 function startSentenceTranslation(prefilledSelection) {
@@ -630,7 +734,7 @@ function startSentenceTranslation(prefilledSelection) {
 
   const sentence = /\s/.test(selected) ? selected : extractSentence(selected);
   const rect = getSelectionRect(window.getSelection());
-  openMeaningPanel(
+  return openMeaningPanel(
     {
       word: selected,
       sentence,
@@ -1060,7 +1164,7 @@ function createTextLookup(data, options, shouldHideParse) {
   const panel = document.createElement('div');
   const sendButtonHtml = hideSendToAnki
     ? ''
-    : '<button class="deepseek-action-btn" data-send-anki>发送到 Anki</button>';
+    : '<button class="deepseek-action-btn" data-send-anki>追加主卡例句</button>';
   const vocabButtonHtml = hideVocab
     ? ''
     : '<button class="deepseek-action-btn deepseek-action-btn--secondary" data-add-vocab>添加到生词本</button>';
@@ -1129,8 +1233,8 @@ function createTextLookup(data, options, shouldHideParse) {
       </div>
       <div class="deepseek-panel__action-row">
         ${phraseButtonHtml}
-        ${sendButtonHtml}
         ${vocabButtonHtml}
+        ${sendButtonHtml}
       </div>
     </div>
   `;
@@ -1151,23 +1255,15 @@ function openMeaningPanel(data, rect, options = {}) {
     }
   });
 
-  const handleOutsideClick = (event) => {
-    if (!panel.contains(event.target)) {
-      removeMeaningPanel();
-    }
-  };
-  panel._outsideClickHandler = handleOutsideClick;
-  document.addEventListener('mousedown', handleOutsideClick);
-
   if (!showDictionaryResult && !autoTranslate) enablePanelDrag(panel);
 
   const sendBtn = panel.querySelector('[data-send-anki]');
   if (sendBtn) {
-    sendBtn.addEventListener('click', () => sendMeaningToAnki(data, sendBtn));
+    sendBtn.addEventListener('click', event => { if (event.isTrusted) sendMeaningToAnki(data, sendBtn); });
   }
   const vocabBtn = panel.querySelector('[data-add-vocab]');
   if (vocabBtn) {
-    vocabBtn.addEventListener('click', () => sendVocabToAnki(data, vocabBtn));
+    vocabBtn.addEventListener('click', event => { if (event.isTrusted) sendVocabToAnki(data, vocabBtn); });
   }
   const phraseBtn = panel.querySelector('[data-phrase]');
   if (phraseBtn) {
@@ -1228,7 +1324,7 @@ function openMeaningPanel(data, rect, options = {}) {
   }
   if (autoTranslate && !hideTranslation) translateSelection(panel, data.sentence);
   if (showDictionaryResult) {
-    requestEcdictMeaning(panel, data);
+    panel._dictionaryReady = requestEcdictMeaning(panel, data);
     safeSendMessage({ type: 'club-history', payload: { word: data.word, sentence: data.sentence, title: document.title } },
       (res, err) => {
         if (err || !res?.success) showToast('查词历史同步失败');
@@ -1249,19 +1345,34 @@ async function requestMeaning(panel, data, precise = false) {
   if (button) button.disabled = true;
   notice.textContent = precise ? '正在深入判断…' : '';
   try {
-    // Use an already available dictionary result without delaying a cold AI request.
+    // The first lookup is immediate. Only the optional comparison needs the candidate senses.
+    if (precise) {
+      await panel._dictionaryReady;
+      if (!panel.isConnected || requestId !== meaningRequestId) return;
+    }
     const response = await safeSendMessageAsync({
       type: 'club-context',
       payload: { word: data.word, sentence: data.sentence, targetStart: data.targetStart,
         expression: data.expression, precise, dictionary: panel._ecdictEntry?.translation || '' }
     });
     if (!panel.isConnected || requestId !== meaningRequestId) return;
-    if (!response?.success) throw new Error(response?.message || '句中义查询失败');
+    if (!response?.success) {
+      if (response?.setup) {
+        const actions = panel.querySelector('[data-setup]');
+        if (actions) {
+          actions.replaceChildren();
+          addSetupActions(actions, response.setup);
+        }
+      }
+      throw new Error(response?.message || '句中义查询失败');
+    }
+    panel.querySelector('[data-setup]')?.replaceChildren();
     const result = response.result;
-    const meaning = normalizeMeaningDisplay(result?.context_meaning);
+    const [meaning, evidence] = normalizeMeaningDisplay(result?.context_meaning).split(/\s*\n依据[：:]\s*/, 2);
     resultEl.textContent = meaning || '暂未判断出句中义';
     resultEl.classList.remove('is-error', 'is-muted');
-    notice.textContent = result.needs_review || result.confidence === 'low' ? '句中义仅供参考，可深入判断。' : '';
+    notice.textContent = evidence ? '判断依据 · ' + evidence
+      : result.needs_review || result.confidence === 'low' ? '句中义仅供参考，可深入判断。' : '';
     const translated = panel.querySelector('[data-translation]');
     if (result.sentence_translation && translated) {
       translated.replaceChildren(...translationParts(result).map(part => {
@@ -1362,6 +1473,7 @@ async function translateSelection(panel, sentence, refresh = false) {
   } catch (error) {
     if (signal.aborted || !panel.isConnected) return;
     setPanelError(result, normalizeExtensionError(error));
+    if (error.setup) addSetupActions(result, error.setup);
     button.textContent = '重试';
   } finally {
     if (!signal.aborted) button.disabled = false;
@@ -1453,9 +1565,6 @@ function setPanelError(el, message) {
 function removeMeaningPanel() {
   const panel = document.getElementById(MEANING_PANEL_ID);
   if (!panel) return;
-  if (panel._outsideClickHandler) {
-    document.removeEventListener('mousedown', panel._outsideClickHandler);
-  }
   panel._dispose?.();
   panel.remove();
 }
@@ -1518,108 +1627,78 @@ function getPanelTranslation(panel) {
 
 function sendMeaningToAnki(data, triggerBtn) {
   if (triggerBtn?.disabled) return;
-  setButtonLoading(triggerBtn, true, '发送中...');
   const word = data.word?.trim();
   const sentence = data.sentence?.trim();
-  if (!word || !sentence) {
-    showToast('单词或句子不能为空');
-    setButtonLoading(triggerBtn, false);
-    return;
-  }
-
-  const panel = document.getElementById(MEANING_PANEL_ID);
-  const meaning = getPanelMeaning(panel);
-  const translation = getPanelTranslation(panel);
-  const skipTranslation = Boolean(data.skipTranslation);
-  const skipMeaning = Boolean(data.skipMeaning);
-
-  safeSendMessage(
-    {
-      type: 'append-example',
-      payload: {
-        word,
-        sentence,
-        meaning,
-        translation,
-        skipTranslation,
-        skipMeaning,
-        sourceUrl: data.sourceUrl,
-        sourceTitle: data.sourceTitle
-      }
-    },
-    (res, err) => {
-      setButtonLoading(triggerBtn, false);
-      if (err) {
-        showToast(normalizeExtensionError(err));
-        return;
-      }
-      if (res?.success) {
-        if (panel?.isConnected) removeMeaningPanel();
-        showToast('已追加到 Anki');
-      } else {
-        showToast(res?.message || '发送失败');
-      }
-    }
-  );
+  if (!word || !sentence) return showToast('单词或句子不能为空');
+  const panel = triggerBtn.closest('#' + MEANING_PANEL_ID);
+  sendAnkiRequest(panel, triggerBtn, 'append-example', {
+    word, sentence, meaning: getPanelMeaning(panel), translation: getPanelTranslation(panel),
+    skipTranslation: Boolean(data.skipTranslation), skipMeaning: Boolean(data.skipMeaning),
+    sourceUrl: data.sourceUrl, sourceTitle: data.sourceTitle
+  });
 }
 
 async function sendVocabToAnki(data, triggerBtn) {
   if (triggerBtn?.disabled) return;
-  setButtonLoading(triggerBtn, true, '添加中...');
   const rawWord = data.word?.trim();
-  if (!rawWord) {
-    showToast('单词不能为空');
-    setButtonLoading(triggerBtn, false);
-    return;
-  }
+  if (!rawWord) return showToast('单词不能为空');
+  const panel = triggerBtn.closest('#' + MEANING_PANEL_ID);
+  setButtonLoading(triggerBtn, true, '查询中…');
+  const entry = panel?._fullEntry || await fetchEcdictEntry(rawWord);
+  setButtonLoading(triggerBtn, false);
+  if (!entry) return showToast('未找到词典释义');
+  sendAnkiRequest(panel, triggerBtn, 'add-vocab-note', {
+    word: entry.vocabulary_key || entry.word || rawWord, entry,
+    sentence: data.sentence?.trim() || '', translation: getPanelTranslation(panel),
+    meaning: data.skipMeaning ? '' : getPanelMeaning(panel), sourceUrl: data.sourceUrl
+  });
+}
 
-  const panel = document.getElementById(MEANING_PANEL_ID);
-  let normalizedWord = '';
-  let entry = null;
+async function sendAnkiRequest(panel, button, type, payload) {
+  const picker = panel?.querySelector('[data-anki-target]');
+  const main = type === 'append-example';
+  // A fast retry can cross from the popover into the details dialog.
+  // Remove both previous messages before reporting the next result.
+  const feedback = panel?.querySelector('[data-feedback]');
+  if (feedback) feedback.textContent = '';
+  document.getElementById(TOAST_ID)?.classList.remove('active');
+  if (picker) {
+    picker.hidden = true;
+    picker.replaceChildren();
+  }
+  setButtonLoading(button, true, '发送中…');
   try {
-    entry = panel?._fullEntry || await fetchEcdictEntry(rawWord);
-    normalizedWord = entry?.vocabulary_key || entry?.word || rawWord;
-  } catch (err) {
-    setButtonLoading(triggerBtn, false);
-    showToast(normalizeExtensionError(err));
-    return;
-  }
-  if (!entry) {
-    showToast('未找到词典释义');
-    setButtonLoading(triggerBtn, false);
-    return;
-  }
-
-  const sentence = data.sentence?.trim() || '';
-  const translation = panel ? getPanelTranslation(panel) : '';
-  const meaning = !data.skipMeaning && panel ? getPanelMeaning(panel) : '';
-
-  safeSendMessage(
-    {
-      type: 'add-vocab-note',
-      payload: {
-        word: normalizedWord,
-        entry,
-        sentence,
-        translation,
-        meaning,
-        sourceUrl: data.sourceUrl,
-        sourceTitle: data.sourceTitle
+    const result = await safeSendMessageAsync({ type, payload });
+    if (!result?.success) return showToast(result?.message || '发送失败');
+    if (result.choices) {
+      if (!picker?.isConnected) return showToast('找到多条笔记，未修改。请重新查词并选择笔记。');
+      const title = document.createElement('div');
+      title.textContent = `${main ? '主卡' : '生词本'}找到多条同词笔记，请选择一条追加例句`;
+      picker.append(title);
+      for (const id of [...result.choices, null]) {
+        const choice = document.createElement('button');
+        choice.type = 'button';
+        choice.textContent = id === null ? '取消' : '笔记 #' + id;
+        choice.addEventListener('click', event => {
+          if (!event.isTrusted || !picker.contains(choice)) return;
+          picker.hidden = true;
+          picker.replaceChildren();
+          if (id === null) button.focus();
+          else sendAnkiRequest(panel, button, type, { ...payload, selectedId: id });
+        });
+        picker.append(choice);
       }
-    },
-    (res, err) => {
-      setButtonLoading(triggerBtn, false);
-      if (err) {
-        showToast(normalizeExtensionError(err));
-        return;
-      }
-      if (res?.success) {
-        showToast('已添加到生词本');
-      } else {
-        showToast(res?.message || '发送失败');
-      }
+      picker.hidden = false;
+      picker.querySelector('button').focus();
+      return;
     }
-  );
+    if (main && panel?.isConnected) removeMeaningPanel();
+    showToast(result.message);
+  } catch (error) {
+    showToast(normalizeExtensionError(error));
+  } finally {
+    setButtonLoading(button, false);
+  }
 }
 
 function fetchEcdictEntry(word) {
@@ -1790,6 +1869,7 @@ function normalizeExtensionError(err) {
 function showToast(message) {
   const feedback = document.querySelector('#deepseek-meaning-panel:modal [data-feedback]');
   if (feedback) {
+    document.getElementById(TOAST_ID)?.classList.remove('active');
     feedback.textContent = message;
     clearTimeout(feedback._timer);
     feedback._timer = setTimeout(() => { feedback.textContent = ''; }, 3000);
@@ -1804,7 +1884,8 @@ function showToast(message) {
   }
   toast.textContent = message;
   toast.classList.add('active');
-  setTimeout(() => toast.classList.remove('active'), 2400);
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => toast.classList.remove('active'), 2400);
 }
 
 function safeSendMessageAsync(message) {
@@ -2022,6 +2103,7 @@ async function fetchTextViaBackground(url, options = {}) {
 
 function initRealtimeSubtitleTranslator() {
   if (!/(^|\.)youtube(-nocookie)?\.com$/i.test(location.hostname)) return;
+  captionLayout = createCaptionLayout();
   bindRealtimeLayoutEvents();
   window.addEventListener('yt-navigate-finish', maybeSetupRealtimeSubtitleObserver);
   setInterval(maybeSetupRealtimeSubtitleObserver, 1000);
@@ -2038,12 +2120,10 @@ function scheduleRealtimePanelLayoutSync(delayMs = 0) {
     ytRtLayoutSyncTimer = 0;
     if (!isYouTubeRuntimePage()) return;
     syncRealtimePanelLayout();
-    syncRealtimeOverlayLayout();
     ytRtLayoutSyncRaf = requestAnimationFrame(() => {
       ytRtLayoutSyncRaf = 0;
       if (!isYouTubeRuntimePage()) return;
       syncRealtimePanelLayout();
-      syncRealtimeOverlayLayout();
     });
   }, Math.max(0, Number(delayMs) || 0));
 }
@@ -2343,6 +2423,7 @@ function teardownRealtimeSubtitleObserver() {
   observedVideo = null;
   resetTranslations();
   subtitleDownload = null;
+  captionLayout.reset();
   liveArchive.length = 0;
   ytRtRouteKey = '';
   ytRtActiveIndex = -1;
@@ -2435,21 +2516,29 @@ function setRealtimeOverlayPos(nextPos, persist = true) {
 
 function applyRealtimeOverlayPos() {
   const overlay = document.getElementById(YT_RT_OVERLAY_ID);
-  if (!overlay) return;
+  if (!overlay || overlay.classList.contains('is-below') || overlay.classList.contains('is-list-only')) return;
   const pos = getRealtimeOverlayPos();
   const parent = overlay.offsetParent;
-  const clamp = (percent, size, full) => {
+  if (!parent) return;
+  const clamp = (percent, size, full, start = 0, end = 0) => {
     if (!size || !full) return percent;
-    const margin = Math.min(50, (size / 2 + 6) * 100 / full);
-    return Math.min(100 - margin, Math.max(margin, percent));
+    const margin = size / 2 + 6;
+    if (margin * 2 + end + start > full) return 50;
+    return Math.min(100 - (margin + end) * 100 / full, Math.max((margin + start) * 100 / full, percent));
   };
-  overlay.style.left = `${clamp(pos.xPct, overlay.offsetWidth, parent?.clientWidth)}%`;
-  overlay.style.top = `${clamp(pos.yPct, overlay.offsetHeight, parent?.clientHeight)}%`;
+  const controls = controlsHeight(overlay.closest('#movie_player'), parent.clientWidth);
+  overlay.style.left = `${clamp(pos.xPct, overlay.offsetWidth, parent.clientWidth)}%`;
+  overlay.style.top = `${clamp(pos.yPct, overlay.offsetHeight, parent.clientHeight, 24, controls)}%`;
 }
 
 function syncRealtimeOverlayLayout() {
   const overlay = document.getElementById(YT_RT_OVERLAY_ID);
   if (!overlay) return;
+  if (captionLayout.place(overlay, getCurrentVideoElement(), {
+    ready: ytRtEnabled && ytRtItems.length > 0,
+    sidebar: ytRtEnabled && !ytRtPanelCollapsed,
+    fullscreen: isYouTubeFullscreenMode(document.querySelector('ytd-watch-flexy'))
+  })) return;
   const container = getRealtimeOverlayAnchorContainer();
   if (container && overlay.parentElement !== container) {
     if (window.getComputedStyle(container).position === 'static') {
@@ -2701,7 +2790,7 @@ function handleYouTubeCaptionBridgeMessage(event) {
     if (!payload || payload.videoId !== getCurrentYouTubeVideoKey()) return;
 
     if (payload.baseUrl) {
-      if (!ytRtHasFullTimeline && ytRtRequestedVideoKey === payload.videoId && !ytRtFullTranscriptInflightByVideo.has(payload.videoId)) {
+      if (!ytRtHasFullTimeline && ytRtRequestedVideoKey === payload.videoId && !pendingTranscript) {
         ytRtNextFullTranscriptTryAtByVideo.delete(payload.videoId);
         scheduleRealtimeSubtitleCapture();
       }
@@ -3117,11 +3206,12 @@ async function buildPageContextPayload(videoId, track, fallbackUrl, stale) {
   return payload;
 }
 
-async function requestSubtitleBundle(videoId, track, fallbackUrl, pageContext) {
+async function requestSubtitleBundle(videoId, track, fallbackUrl, pageContext, refresh) {
   const response = await safeSendMessageAsync({
     type: 'yt-load-subtitles',
     payload: {
       videoId,
+      refresh,
       track: track || null,
       fallbackUrl: String(fallbackUrl || '').trim(),
       pageContext: pageContext || null
@@ -3183,16 +3273,17 @@ function collectSubtitleBaseUrlCandidates(track, fallbackUrl) {
   return urls;
 }
 
-async function tryLoadSubtitlesViaBridgeFallback(videoKey, track, fallbackUrl) {
+async function tryLoadSubtitlesViaBridgeFallback(videoKey, track, fallbackUrl, stale) {
   const baseUrls = collectSubtitleBaseUrlCandidates(track, fallbackUrl);
   if (!baseUrls.length) return [];
 
   for (const baseUrl of baseUrls) {
     const candidates = [buildCaptionVttUrl(baseUrl), buildCaptionJsonUrl(baseUrl)];
     for (const requestUrl of candidates) {
+      if (stale()) return [];
       const attempts = [];
       const format = requestUrl.includes('fmt=vtt') ? 'vtt' : 'json3';
-      const result = await fetchSubtitleWithBridgeRetry(requestUrl, format, attempts);
+      const result = await fetchSubtitleWithBridgeRetry(requestUrl, format, attempts, stale);
       const lastAttempt = attempts[attempts.length - 1] || null;
       console.info('[yt-cc] bridge fallback fetch', {
         videoKey,
@@ -3240,15 +3331,28 @@ function setCaptionMode(mode) {
 
 function applyLoadedRealtimeItems(videoKey, items, mode = '字幕轨预译') {
   stopTranscript?.();
+  stopTranscript = null;
   ytRtNextFullTranscriptTryAtByVideo.delete(videoKey);
   setCaptionMode(mode);
   resetLiveCaptions();
   translations.reset();
+  // A long video can have more translated lines than the bounded seek cache.
+  // Reuse exact matches from the current timeline, including completed live CC.
+  const previous = new Map();
+  if (videoKey === ytRtTranscriptLoadedVideoKey) {
+    for (const item of ytRtHasFullTimeline ? ytRtItems : liveArchive) {
+      if (item.translation) previous.set(cueCacheKey(videoKey, item), item.translation);
+    }
+  }
   liveArchive.length = 0;
   ytRtItems = items;
-  if (ytRtCanTranslate && cueTranslations.size) {
-    for (const item of items) item.translation = cueTranslations.get(cueCacheKey(videoKey, item)) || '';
+  if (previous.size || (ytRtCanTranslate && cueTranslations.size)) {
+    for (const item of items) {
+      const key = cueCacheKey(videoKey, item);
+      item.translation = previous.get(key) || (ytRtCanTranslate && cueTranslations.get(key)) || '';
+    }
   }
+  finishTranscriptLoad();
   ytRtHasFullTimeline = true;
   ytRtTranscriptLoadedVideoKey = videoKey;
   ytRtStatusText = '';
@@ -3257,8 +3361,9 @@ function applyLoadedRealtimeItems(videoKey, items, mode = '字幕轨预译') {
   ytRtLastPlaybackSeconds = -1;
   if (!ytRtCanTranslate) reportSubtitleError('请在插件设置中登录 Book Club 或配置个人 Key');
   renderRealtimeSubtitleOverlay(null);
+  // A replacement track can reuse row IDs even when the text has changed.
+  renderRealtimeSubtitleList();
   syncRealtimeActiveItemByPlayback(true, true);
-  if (ytRtActiveIndex < 0) renderRealtimeSubtitleList();
 }
 
 function getYouTubePlayerResponse() {
@@ -3819,80 +3924,77 @@ function resolveFullTranscriptRetryMs(status) {
   return YT_RT_FULL_TRANSCRIPT_RETRY_MS;
 }
 
-function kickoffFullTranscriptLoad(videoKey, { allowBridgeFallback = false } = {}) {
-  const key = String(videoKey || '').trim();
-  if (!key) return;
+function kickoffFullTranscriptLoad(key, refresh) {
+  if (pendingTranscript) return;
   const now = Date.now();
-  const nextTryAt = Number(ytRtNextFullTranscriptTryAtByVideo.get(key) || 0);
-  if (now < nextTryAt) {
-    return;
+  if (!refresh && now < (ytRtNextFullTranscriptTryAtByVideo.get(key) || 0)) return;
+
+  // Fetch a replacement independently of playback, live capture and downloads.
+  // Only accepting a complete, current track may retire the previous timeline.
+  if (refresh) {
+    stopTranscript?.();
+    stopTranscript = null;
+    ytRtCaptionTrackCache.delete(key);
+    ytCaptionLastTrack = null;
+    subtitleLoadNotice = '';
   }
-  ytRtNextFullTranscriptTryAtByVideo.set(key, now + YT_RT_FULL_TRANSCRIPT_RETRY_MS);
+  const revision = playbackRevision;
+  const request = {};
+  pendingTranscript = request;
+  const current = () => revision === playbackRevision && ytRtEnabled && key === getCurrentYouTubeVideoKey();
+  const stale = () => pendingTranscript !== request || !current();
+  updateSubtitleLoadUi();
   if (!ytRtItems.length && !liveReader.hasDraft) {
     ytRtStatusText = '正在读取字幕，若无字幕请开启 CC';
     renderRealtimeSubtitleList();
   }
 
-  const revision = playbackRevision;
-  if (!stopTranscript && location.pathname === '/watch') {
+  if (!stopTranscript && location.pathname === '/watch' && (!ytRtHasFullTimeline || captionMode === '文字稿预译')) {
     stopTranscript = watchTranscript(key, {
-      current: () => revision === playbackRevision && ytRtEnabled && !ytRtHasFullTimeline &&
-        key === getCurrentYouTubeVideoKey() && !document.querySelector('.html5-video-player.ad-showing'),
+      current: () => current() && !document.querySelector('.html5-video-player.ad-showing'),
       duration: () => getCurrentVideoElement()?.duration,
       accept: items => applyLoadedRealtimeItems(key, items, '文字稿预译')
     });
   }
-  const task = tryLoadFullTranscriptOnce(key, { allowBridgeFallback: Boolean(allowBridgeFallback) });
-  const attached = ytRtFullTranscriptKickoffByVideo.get(key);
-  if (attached === task) return;
-  ytRtFullTranscriptKickoffByVideo.set(key, task);
-  task
-    .then((fullLoadResult) => {
-      if (revision !== playbackRevision || ytRtHasFullTimeline) return;
-      const result = fullLoadResult || { loaded: false, status: 'FAILED' };
-      if (result.status === 'LOGIN_REQUIRED') stopTranscript?.();
-      if (!ytRtItems.length && !liveReader.hasDraft) {
-        ytRtStatusText = result.status === 'LOGIN_REQUIRED'
-          ? '此视频需要登录 YouTube。登录后请重新加载 CC。'
-          : result.status === 'NO_SUBTITLES'
-            ? '未找到完整字幕，开启 CC 后可翻译实时字幕。'
-            : '未能读取完整字幕，正在等待实时 CC。';
-        renderRealtimeSubtitleList();
-      }
-      ytRtNextFullTranscriptTryAtByVideo.set(key, Date.now() + resolveFullTranscriptRetryMs(result.status));
-    })
-    .catch(() => {})
-    .finally(() => {
-      if (ytRtFullTranscriptKickoffByVideo.get(key) === task) {
-        ytRtFullTranscriptKickoffByVideo.delete(key);
-      }
-    });
+
+  function failed(status) {
+    if (stale()) return;
+    const login = status === 'LOGIN_REQUIRED';
+    if (login) stopTranscript?.();
+    if (refresh && ytRtCanTranslate && !ytRtHasFullTimeline) translations.retryLiveCue(ytRtItems[ytRtActiveIndex]);
+    ytRtNextFullTranscriptTryAtByVideo.set(key, Date.now() + resolveFullTranscriptRetryMs(status));
+    const message = login ? '请登录 YouTube 后重试。' : '请稍后重试。';
+    finishTranscriptLoad(refresh && ytRtItems.length ? '刷新失败，已保留现有字幕。' + message : subtitleLoadNotice);
+    if (!ytRtItems.length && !liveReader.hasDraft) {
+      ytRtStatusText = login
+        ? '此视频需要登录 YouTube。登录后请点击「加载字幕」。'
+        : status === 'NO_SUBTITLES'
+          ? '未找到完整字幕，开启 CC 后可翻译实时字幕。'
+          : '未能读取完整字幕，请点击「加载字幕」重试，或开启 CC。';
+      renderRealtimeSubtitleList();
+    }
+  }
+
+  request.timer = setTimeout(() => failed('TIMEOUT'), YT_RT_TRANSCRIPT_TIMEOUT_MS);
+  tryLoadFullTranscriptOnce(key, refresh, stale).then(({ items, status }) => {
+    if (stale()) return;
+    if (items?.length) applyLoadedRealtimeItems(key, items);
+    else failed(status);
+  }, () => failed('NETWORK_ERROR'));
 }
 
 async function ensureRealtimeTranscriptLoaded(forceReload = false) {
   const videoKey = getCurrentYouTubeVideoKey();
-  if (!videoKey || !ytRtEnabled) return;
-  if (forceReload) {
-    ytRtRequestedVideoKey = videoKey;
-    resetTranslations();
-    setCaptionMode('');
-    ytRtLastCaption = '';
-    liveArchive.length = 0;
-    ytRtCaptionTrackCache.delete(videoKey);
-    ytCaptionLastTrack = null;
-    ytRtHasFullTimeline = false;
-    ytRtItems = [];
-    setPlaybackIndex(-1, false);
-    renderRealtimeSubtitleList();
-  }
+  if (!videoKey || videoKey !== ytRtRouteKey || !ytRtEnabled) return;
   const revision = playbackRevision;
   if (document.querySelector('.html5-video-player.ad-showing')) {
     setPlaybackIndex(-1, false);
+    if (forceReload) showToast('广告结束后请重试');
     return;
   }
-  if (!ytRtHasFullTimeline && ytRtRequestedVideoKey !== videoKey && !isYouTubeCcEnabled() && !getCurrentYoutubeSubtitleText()) {
-    if (ytRtStatusText !== '开启 YouTube 字幕或点击「加载 CC」开始翻译') {
-      ytRtStatusText = '开启 YouTube 字幕或点击「加载 CC」开始翻译';
+  if (!forceReload && !ytRtHasFullTimeline && ytRtRequestedVideoKey !== videoKey && !isYouTubeCcEnabled() && !getCurrentYoutubeSubtitleText()) {
+    if (ytRtStatusText !== '开启 YouTube 字幕或点击「加载字幕」开始翻译') {
+      ytRtStatusText = '开启 YouTube 字幕或点击「加载字幕」开始翻译';
       renderRealtimeSubtitleList();
     }
     return;
@@ -3901,12 +4003,12 @@ async function ensureRealtimeTranscriptLoaded(forceReload = false) {
   ytRtTranscriptLoadedVideoKey = videoKey;
   await ensureRealtimeTranslationCapability();
   if (revision !== playbackRevision || videoKey !== getCurrentYouTubeVideoKey() || !ytRtEnabled) return;
+  if (forceReload || !ytRtHasFullTimeline) kickoffFullTranscriptLoad(videoKey, forceReload);
   if (ytRtHasFullTimeline) {
     syncRealtimeActiveItemByPlayback();
     return;
   }
   // Continue translating live CC while the full track is still loading.
-  kickoffFullTranscriptLoad(videoKey, { allowBridgeFallback: forceReload });
   const subtitleText = getCurrentYoutubeSubtitleText();
   if (!subtitleText) {
     if (ytRtLastCaption) {
@@ -3992,70 +4094,27 @@ function ensureYouTubeCcEnabled() {
   return false;
 }
 
-async function tryLoadFullTranscriptOnce(videoKey, options = {}) {
-  const key = String(videoKey || '').trim();
-  if (!key) return { loaded: false, status: 'INVALID_VIDEO' };
+async function tryLoadFullTranscriptOnce(key, refresh, stale) {
+  const track = await requestCaptionTrackFromBridge(key);
+  if (stale()) return {};
+  if (track?.status === 'LOGIN_REQUIRED') return { status: track.status };
+  const fallbackUrl = track?.baseUrl ? '' : await findTimedtextUrlFromPerformanceWithRetry(key);
+  if (!track?.baseUrl && !fallbackUrl) return { status: 'NO_SUBTITLES' };
 
-  const existing = ytRtFullTranscriptInflightByVideo.get(key);
-  if (existing) return existing;
-
-  const allowBridgeFallback = options?.allowBridgeFallback === true;
-  const revision = playbackRevision;
-  const stale = () => revision !== playbackRevision || !ytRtEnabled || ytRtHasFullTimeline ||
-    key !== getCurrentYouTubeVideoKey();
-  const loadingTask = (async () => {
-    try {
-      const track = await requestCaptionTrackFromBridge(key);
-      if (track?.status === 'LOGIN_REQUIRED') return { loaded: false, status: track.status };
-      let fallbackUrl = '';
-      if (!track?.baseUrl) {
-        fallbackUrl = await findTimedtextUrlFromPerformanceWithRetry(key);
-      }
-      if (!track?.baseUrl && !fallbackUrl) {
-        return { loaded: false, status: 'NO_SUBTITLES' };
-      }
-
-      if (stale()) return { loaded: false, status: 'STALE' };
-      const pageContext = await buildPageContextPayload(key, track, fallbackUrl, stale);
-      if (stale()) return { loaded: false, status: 'STALE' };
-      const subtitleBundle = await requestSubtitleBundle(key, track, fallbackUrl, pageContext);
-      if (stale()) return { loaded: false, status: 'STALE' };
-      const status = String(subtitleBundle?.status || '').toUpperCase();
-      if (status === 'OK') {
-        const items = mapSubtitleBundleToRealtimeItems(subtitleBundle, key);
-        if (items.length) {
-          applyLoadedRealtimeItems(key, items);
-          return { loaded: true, status: 'OK' };
-        }
-        return { loaded: false, status: 'PARSE_ERROR' };
-      }
-
-      if (allowBridgeFallback && (status === 'HTML_RESPONSE' || status === 'NO_SUBTITLES')) {
-        const fallbackItems = await tryLoadSubtitlesViaBridgeFallback(key, track, fallbackUrl);
-        if (stale()) return { loaded: false, status: 'STALE' };
-        if (fallbackItems.length) {
-          applyLoadedRealtimeItems(key, fallbackItems);
-          return { loaded: true, status: 'OK' };
-        }
-      }
-
-      return { loaded: false, status: status || 'FAILED' };
-    } catch (err) {
-      console.warn('[yt-cc] full transcript load failed', {
-        videoKey: key,
-        message: normalizeExtensionError(err)
-      });
-      return { loaded: false, status: 'NETWORK_ERROR' };
-    }
-  })()
-    .finally(() => {
-      if (ytRtFullTranscriptInflightByVideo.get(key) === loadingTask) {
-        ytRtFullTranscriptInflightByVideo.delete(key);
-      }
-    });
-
-  ytRtFullTranscriptInflightByVideo.set(key, loadingTask);
-  return loadingTask;
+  if (stale()) return {};
+  const pageContext = await buildPageContextPayload(key, track, fallbackUrl, stale);
+  if (stale()) return {};
+  const bundle = await requestSubtitleBundle(key, track, fallbackUrl, pageContext, refresh);
+  if (stale()) return {};
+  const status = String(bundle?.status || '').toUpperCase();
+  if (status === 'OK') {
+    const items = mapSubtitleBundleToRealtimeItems(bundle, key);
+    return items.length ? { items } : { status: 'PARSE_ERROR' };
+  }
+  if (refresh && (status === 'HTML_RESPONSE' || status === 'NO_SUBTITLES')) {
+    return { items: await tryLoadSubtitlesViaBridgeFallback(key, track, fallbackUrl, stale), status };
+  }
+  return { status };
 }
 
 function seekVideoToItem(item) {
@@ -4106,7 +4165,7 @@ function ensureRealtimeSubtitleUi() {
       <div class="yt-rt-panel__header">
         <strong>字幕列表</strong>
         <div class="yt-rt-panel__actions">
-          <button type="button" class="yt-rt-btn yt-rt-btn--ghost" data-yt-rt-load-cc>加载 CC</button>
+          <button type="button" class="yt-rt-btn yt-rt-btn--ghost" data-yt-rt-load-cc>加载字幕</button>
           <button type="button" class="yt-rt-btn" data-yt-download aria-expanded="false" aria-controls="yt-rt-download">下载字幕</button>
           <button type="button" class="yt-rt-btn" data-yt-rt-hide title="收起字幕栏" aria-label="收起字幕栏">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
@@ -4114,7 +4173,11 @@ function ensureRealtimeSubtitleUi() {
         </div>
         <div class="yt-rt-panel__meta">
           <span class="yt-rt-panel__title">实时翻译</span>
-          <span>点击时间跳转 · 点击单词查词</span>
+          <div class="yt-rt-position" role="group" aria-label="字幕位置">
+            <button type="button" data-caption-position="below" title="在视频下方显示双语字幕">画面下方</button>
+            <button type="button" data-caption-position="float" title="在画面上显示可拖动的字幕">悬浮</button>
+            <button type="button" data-caption-position="sidebar" title="仅在右侧显示，收起侧栏时恢复画面下方字幕">仅侧栏</button>
+          </div>
         </div>
       </div>
       <div id="yt-rt-download" hidden></div>
@@ -4123,7 +4186,9 @@ function ensureRealtimeSubtitleUi() {
     `;
     subtitleDownload?.close();
     subtitleDownload = mountSubtitleDownload(panel, readSubtitleDownload, translations, showToast);
+    captionLayout.bind(panel, syncRealtimeOverlayLayout);
     setCaptionMode(captionMode);
+    updateSubtitleLoadUi();
     if (ytRtItems.length) renderRealtimeSubtitleList();
   }
 
@@ -4132,21 +4197,15 @@ function ensureRealtimeSubtitleUi() {
   if (loadCcBtn && loadCcBtn.dataset.ytRtBound !== '1') {
     loadCcBtn.dataset.ytRtBound = '1';
     loadCcBtn.addEventListener('click', async () => {
-      if (loadCcBtn.disabled) return;
-      const key = getCurrentYouTubeVideoKey();
-      const revision = playbackRevision;
-      setButtonLoading(loadCcBtn, true, '加载中…');
+      if (loadCcBtn.disabled || pendingTranscript || !ytRtEnabled) return;
+      loadCcBtn.disabled = true;
       try {
-        const ok = ensureYouTubeCcEnabled();
-        if (!ok) {
-          showToast('未找到 CC 按钮，请先进入视频页面');
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 260));
-        if (revision !== playbackRevision || !ytRtEnabled || key !== getCurrentYouTubeVideoKey()) return;
+        ensureYouTubeCcEnabled();
         await loadRealtimeTranscript(true);
-        syncRealtimeActiveItemByPlayback(true);
+      } catch (error) {
+        showToast(normalizeExtensionError(error));
       } finally {
-        setButtonLoading(loadCcBtn, false);
+        updateSubtitleLoadUi();
       }
     });
   }
@@ -4197,8 +4256,10 @@ function ensureRealtimeSubtitleUi() {
     overlay.translate = false;
     overlay.innerHTML = `
       <button type="button" class="yt-rt-overlay__drag-handle" data-yt-rt-overlay-drag title="拖动字幕位置" aria-label="拖动字幕位置"></button>
-      <div class="yt-rt-overlay__source" data-yt-rt-source></div>
-      <div class="yt-rt-overlay__translation" data-yt-rt-translation></div>
+      <div class="yt-rt-overlay__lines">
+        <div class="yt-rt-overlay__source" data-yt-rt-source></div>
+        <div class="yt-rt-overlay__translation" data-yt-rt-translation></div>
+      </div>
     `;
     document.body.appendChild(overlay);
     enableRealtimeOverlayDrag(overlay);
@@ -4280,6 +4341,7 @@ function renderRealtimeSubtitleOverlay(item) {
     sourceEl.textContent = '';
     translationEl.textContent = '';
     overlay.classList.remove('is-active');
+    syncRealtimeOverlayLayout();
     return;
   }
 
@@ -4297,11 +4359,12 @@ function renderRealtimeSubtitleOverlay(item) {
     translationEl.classList.toggle('is-loading', !translation);
   }
   overlay.classList.add('is-active');
-  applyRealtimeOverlayPos();
+  syncRealtimeOverlayLayout();
 }
 
 function renderRealtimeSubtitleList(pageStart, appendLive = false) {
   subtitleDownload?.refresh();
+  updateSubtitleLoadUi();
   updateRealtimeToggleUi();
   const listEl = document.querySelector(`#${YT_RT_PANEL_ID} [data-yt-rt-list]`);
   if (!listEl) return;

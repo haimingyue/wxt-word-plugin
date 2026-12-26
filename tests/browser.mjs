@@ -1,4 +1,6 @@
 import { checkOptions } from './optionsBrowser.mjs';
+import { checkExperience } from './experienceBrowser.mjs';
+import { checkAnki } from './ankiBrowser.mjs';
 import { checkPlayer, panelVideo, panelFixture, panelTrack } from './playerBrowser.mjs';
 import { checkPages } from './pageBrowser.mjs';
 import { parseSubtitles } from '../../book-club/src/features/movie/subtitles.ts';
@@ -16,7 +18,8 @@ const api = spawn('.venv/bin/python', ['../wxt-word-plugin/tests/local_api.py'],
 let context, page;
 async function checkBrowser() {
 try {
-  for (let n = 0; n < 80; n++) {
+  const deadline = Date.now() + 28000;
+  while (Date.now() < deadline) {
     if (api.exitCode !== null) throw new Error('Fixture API failed');
     if (await fetch(base + '/fixture-events').then(r => r.ok, () => false)) break;
     await wait(160);
@@ -25,7 +28,10 @@ try {
   context = await chromium.launchPersistentContext('', {
     channel: 'chrome', headless: true, timeout: 18000,
     ignoreDefaultArgs: ['--disable-extensions'],
-    args: ['--enable-unsafe-extension-debugging', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']
+    // Only the local fixture API is reachable. In particular a worker restart
+    // cannot turn the in-memory Anki tests into requests to a real collection.
+    args: ['--enable-unsafe-extension-debugging', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+      '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>;127.0.0.1:8000']
   });
   const cdp = await context.browser().newBrowserCDPSession();
   const { id } = await cdp.send('Extensions.loadUnpacked', { path: resolve('.output/chrome-mv3') });
@@ -36,6 +42,7 @@ try {
   page.setDefaultTimeout(6000);
   page.on('pageerror', error => console.error('page error', error.message));
   page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 160)); });
+  if (!process.env.OPTIONS_ONLY) await checkExperience({ page, sw, base });
   await checkOptions(page, sw, id, base);
   if (process.env.OPTIONS_ONLY) return;
   await page.route('https://example.org/**', r => r.fulfill({ contentType: 'text/html; charset=utf-8', body: '<p>😀 I run and run into a friend every day.</p>' }));
@@ -103,6 +110,7 @@ try {
   console.log('OK page translation and restoration');
   await checkLookupLayout(page, select, lookup);
   await checkPages({ page, message, base, sw });
+  await checkAnki({ page, sw, base });
   if (process.env.PAGE_ONLY === '1') return;
   await sw.evaluate(base => chrome.storage.local.set({ clubSettings: { base, history: true } }), base);
   const videoId = 'abcdefghijk';

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 export const panelVideo = 'bcPanelView';
@@ -20,7 +21,7 @@ export const panelTrack = 'WEBVTT\n\n' + cues.map((line, i) => {
 export const panelFixture = `<!doctype html><style>
   body { margin:0; color:#fff; font:14px/1.5 system-ui; }
   ytd-watch-flexy { display:grid; grid-template-columns:minmax(0,1fr) 408px; gap:16px; padding:16px; }
-  #movie_player { position:relative; background:#f6f2e9; border-radius:12px; overflow:hidden; }
+  #movie_player { position:relative; height:480px; background:#f6f2e9; border-radius:12px; overflow:hidden; }
   #movie_player video { display:block;width:100%;height:100%; }
   #secondary { height:480px; }
   #movie_player .slide { position:absolute;left:0;right:0;top:22%; text-align:center; color:#45392e; }
@@ -37,6 +38,7 @@ export const panelFixture = `<!doctype html><style>
   @media(max-width:880px) { ytd-watch-flexy {grid-template-columns:minmax(0,1fr) 300px} }
 </style>
 <ytd-watch-flexy>
+  <div id="primary-inner">
   <div id="movie_player" class="html5-video-player">
     <video muted></video>
     <div class="slide"><div>VISUAL THINKING</div><strong>The Idea Atlas</strong></div>
@@ -45,8 +47,41 @@ export const panelFixture = `<!doctype html><style>
       <div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="false" onclick="this.setAttribute('aria-pressed','true')">CC</button></div>
     </div>
   </div>
+  <div id="below"></div>
+  </div>
   <div id="secondary"></div>
 </ytd-watch-flexy>`;
+
+export async function checkCaptionViews(page) {
+  const strip = page.locator('#yt-rt-translate-overlay');
+  const source = strip.locator('[data-yt-rt-source]');
+  const position = name => page.locator('[data-caption-position="' + name + '"]');
+  const player = page.locator('#movie_player');
+  const current = await source.innerText();
+  const area = await player.boundingBox();
+  assert.equal(await position('below').getAttribute('aria-pressed'), 'true');
+  const band = await strip.boundingBox();
+  assert(band.y >= area.y + area.height);
+  assert((await page.locator('#below').boundingBox()).y >= band.y + band.height);
+  const panel = await page.locator('#yt-rt-translate-panel').boundingBox();
+  assert(Math.abs(panel.y + panel.height - band.y - band.height) < 1);
+  await position('float').click();
+  const floating = await strip.boundingBox();
+  assert(floating.y + floating.height <= (await player.locator('.chrome').boundingBox()).y);
+  assert(await strip.locator('[data-yt-rt-overlay-drag]').isVisible());
+  await position('sidebar').click();
+  assert(await strip.isHidden());
+  assert.equal(await page.locator('.is-active .yt-rt-item__source').innerText(), current);
+  const toggle = page.locator('#yt-rt-panel-toggle-btn');
+  await toggle.click();
+  assert(await source.isVisible());
+  await toggle.click();
+  assert(await strip.isHidden());
+  await position('below').click();
+  assert.equal(await source.innerText(), current);
+  assert.deepEqual(await player.boundingBox(), area);
+  assert((await strip.boundingBox()).y >= area.y + area.height);
+}
 
 export async function checkPlayer(page, requests) {
   const size = page.viewportSize();
@@ -66,12 +101,14 @@ export async function checkPlayer(page, requests) {
   await page.waitForSelector('.yt-rt-empty:text("开启 YouTube 字幕")');
   assert.equal(requests.length, 0);
   assert.equal(await sidebar.innerText(), '加载字幕');
+  assert.equal(await panel.locator('[data-yt-rt-load-cc]').innerText(), '加载字幕');
   assert(await controls.evaluate(node => node.parentElement.classList.contains('ytp-left-controls')));
   assert((await sidebar.boundingBox()).x > (await master.boundingBox()).x);
   await sidebar.click();
   await page.waitForSelector('.yt-rt-item.is-active');
   await panel.locator('.yt-rt-item__translation:text("核心观点")').waitFor();
-  assert.equal((await panel.boundingBox()).height, (await page.locator('video').boundingBox()).height);
+  assert.equal(await panel.locator('[data-yt-rt-load-cc]').innerText(), '刷新字幕');
+  assert.equal((await page.locator('video').boundingBox()).height, (await page.locator('#movie_player').boundingBox()).height);
   assert.equal(await page.locator('.ytp-subtitles-button').getAttribute('aria-pressed'), 'true');
   assert.equal(await sidebar.innerText(), '收起字幕栏');
   const original = await panel.locator('.yt-rt-item').first().elementHandle();
@@ -91,6 +128,7 @@ export async function checkPlayer(page, requests) {
   assert.equal(await panel.locator('.is-active .yt-rt-item__play').innerText(), '00:00:12');
   assert.equal(await panel.locator('[aria-current="time"]').count(), 1);
   assert.equal(await panel.locator('.is-active .yt-rt-item__source').innerText(), cues[3]);
+  await checkCaptionViews(page);
   assert(await panel.locator('.yt-rt-item').first().evaluate((el, old) => el === old, original));
   assert.equal(requests.length, loaded);
   await page.mouse.move(12, 12);
@@ -132,6 +170,100 @@ export async function checkPlayer(page, requests) {
   await sidebar.waitFor();
   assert.equal(await controls.count(), 1);
   assert.equal(await sidebar.getAttribute('aria-expanded'), 'true');
+  await page.setViewportSize({ width: 1308, height: 752 });
+  await seek(12);
+  await checkRefresh(page, panel, master, sidebar, capture);
   await page.setViewportSize(size);
   console.log('OK player CC load, panel-only toggle, native captions, cache, current time, dark mode, compact controls and toolbar remount');
+}
+
+async function checkRefresh(page, panel, master, sidebar, capture) {
+  const refresh = panel.locator('[data-yt-rt-load-cc]');
+  const rows = panel.locator('.yt-rt-item__source');
+  const status = panel.locator('[data-yt-status]');
+  const picker = panel.locator('#yt-rt-download');
+  const current = panel.locator('.is-active .yt-rt-item__source');
+  const download = async button => {
+    const [file] = await Promise.all([page.waitForEvent('download'), button.click()]);
+    return readFile(await file.path(), 'utf8');
+  };
+  const player = await page.evaluate(() => {
+    document.documentElement.removeAttribute('dark');
+    const original = window.ytInitialPlayerResponse;
+    window.ytInitialPlayerResponse = { playabilityStatus: { status: 'LOGIN_REQUIRED' } };
+    return original;
+  });
+  await panel.locator('.is-active .yt-rt-item__translation:text("颜色")').waitFor();
+  const original = await current.elementHandle();
+  await panel.locator('[data-yt-download]').click();
+  await picker.locator('[data-mode]').selectOption('bilingual');
+  await refresh.click();
+  await panel.getByText('刷新中…', { exact: true }).waitFor();
+  assert(await refresh.isDisabled());
+  assert.deepEqual(await rows.allTextContents(), cues);
+  assert(await picker.isVisible());
+  await status.filter({ hasText: '已保留现有字幕' }).waitFor();
+  assert(await original.evaluate(el => el.isConnected));
+  assert.equal(await refresh.innerText(), '刷新字幕');
+  assert.equal(await picker.locator('[data-mode]').inputValue(), 'bilingual');
+  await page.mouse.move(12, 12);
+  await capture('youtube-refresh-failed');
+  const partial = picker.locator('[data-partial]');
+  const file = await download(await partial.isVisible() ? partial : picker.locator('[data-save]'));
+  assert(file.includes(cues[3]) && file.includes('颜色和形状'));
+
+  // A real retry must replace same-ID rows even while the old track is cached.
+  await page.evaluate(value => { window.ytInitialPlayerResponse = value; }, player);
+  const isTrack = url => url.pathname === '/api/timedtext' && url.searchParams.get('v') === panelVideo;
+  const updated = 'Now use a new color.';
+  await page.route(isTrack, r => r.fulfill({ contentType: 'text/vtt', body: panelTrack.replace(cues[3], updated) }), { times: 1 });
+  await refresh.click();
+  await current.filter({ hasText: updated }).waitFor();
+  assert.equal(await status.textContent(), '');
+  assert.equal(await rows.count(), cues.length);
+  assert.match(await panel.locator('.yt-rt-item__translation').nth(2).textContent(), /核心观点/);
+  await page.locator('[data-yt-rt-translation]:text("译文 Now use a new color.")').waitFor();
+
+  // Close before a late result arrives, then switch to a live-only video.
+  const release = Promise.withResolvers();
+  await page.route(isTrack, async route => {
+    await release.promise;
+    await route.fulfill({ contentType: 'text/vtt', body: panelTrack });
+  }, { times: 1 });
+  await Promise.all([page.waitForRequest(req => isTrack(new URL(req.url()))), refresh.click()]);
+  // The track request is still held. Reopen the picker and verify the actual export.
+  await panel.locator('[data-yt-download]').click();
+  await picker.locator('[data-mode]').selectOption('bilingual');
+  assert(await refresh.isDisabled());
+  await capture('youtube-refreshing');
+  const duringRefresh = await download(await partial.isVisible() ? partial : picker.locator('[data-save]'));
+  assert(duringRefresh.includes(updated) && duringRefresh.includes('译文 ' + updated));
+  assert(await refresh.isDisabled());
+  await master.click();
+  await sidebar.click();
+  const response = page.waitForResponse(res => isTrack(new URL(res.url())));
+  release.resolve();
+  await response;
+  await panel.getByText('刷新字幕', { exact: true }).waitFor();
+  assert.equal(await current.innerText(), updated);
+  await page.evaluate(() => {
+    history.pushState({}, '', '/watch?v=bcLiveRetry');
+    window.ytInitialPlayerResponse = { playabilityStatus: { status: 'LOGIN_REQUIRED' } };
+    document.querySelector('#movie_player').insertAdjacentHTML('beforeend',
+      '<div class="ytp-caption-window-container"><span class="ytp-caption-segment">First live line.</span></div>');
+    window.dispatchEvent(new Event('yt-navigate-finish'));
+  });
+  await panel.locator('.yt-rt-item__translation:text("译文 First live line.")').waitFor();
+  await panel.getByText('刷新字幕', { exact: true }).waitFor();
+  await refresh.click();
+  await page.locator('.ytp-caption-segment').evaluate(el => { el.textContent = 'Another live line.'; });
+  await status.filter({ hasText: '已保留现有字幕' }).waitFor();
+  await panel.locator('.yt-rt-item__translation:text("译文 Another live line.")').waitFor();
+  assert.deepEqual(await rows.allTextContents(), ['First live line.', 'Another live line.']);
+  await panel.locator('[data-yt-download]').click();
+  await picker.locator('[data-mode]').selectOption('source');
+  const live = await download(picker.locator('[data-save]'));
+  assert.match(live, /First live line\.[\s\S]+Another live line\./);
+  assert(!live.includes(updated));
+  console.log('OK refresh keeps downloads, retries uncached tracks, rejects stale results and continues live capture');
 }

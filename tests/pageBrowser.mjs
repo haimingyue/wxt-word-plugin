@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 export async function checkPages({ page, message, base, sw }) {
   const ui = '.extra-word-page-translation';
-  const log = () => fetch(base + '/fixture-page').then(response => response.json());
+  const log = (kind = 'page') => fetch(base + '/fixture-' + kind).then(response => response.json());
   const start = () => message('extension-translate-page');
   const status = () => message('extension-page-progress');
   const stop = () => message('extension-restore-page');
@@ -162,7 +162,86 @@ export async function checkPages({ page, message, base, sw }) {
   await stop();
   console.log('OK delayed page, malformed batch fallback, partial failure, retry, cancel and restart');
   await checkReading({ page, open, log, start, stop, ready, popup, click });
+  await checkParagraphStars({ page, open, log, start, stop, ready });
   await popup.close();
+}
+
+export async function checkParagraphStars({ page, open, log, start, stop, ready }) {
+  const before = (await log()).length;
+  await open(`<style>.collapsed {display:none}</style><article>
+    <p id="short">Go!</p><ul><li>Thank you</li></ul>
+    <div id="wrapped"><span><strong>We arrived.</strong> It was late.</span></div>
+    <div id="lines">This is one<br>
+      <strong>1.1.</strong> <a href="#part">Nuclear diplomacy
+        events</a><br> <br>Next paragraph.</div>
+    <div id="nested"><span><em>First part.</em><br><br>Second part.</span></div>
+    <div id="late"><span><i>...</i></span></div>
+    <section class="collapsed"><p>Hidden at first.</p></section>
+    <table><tr><td>Read this example.</td></tr></table>
+    <div id="controls"><p><span><a href="/">Just a link.</a></span></p>
+      <nav><p>Read more.</p></nav><div>Home page</div><p translate="no">Private.</p></div>
+  </article>`);
+  const stars = selector => page.locator(selector + ' .bc-paragraph-star');
+  await stars('#short').waitFor();
+  assert.equal(await stars('li').count(), 1);
+  assert.equal(await stars('td').count(), 1);
+  assert.equal(await stars('#wrapped').count(), 1);
+  assert.equal(await stars('#lines').count(), 2);
+  assert.equal(await stars('#nested').count(), 2);
+  assert.equal(await stars('#controls').count(), 0);
+  assert.equal(await stars('section').count(), 0);
+  assert.equal(await stars('#late').count(), 0);
+  await page.evaluate(() => {
+    document.querySelector('section').classList.remove('collapsed');
+    document.querySelector('table').classList.add('notranslate');
+    document.querySelector('#late i').firstChild.data = 'Added later.';
+  });
+  await stars('section').waitFor();
+  await stars('#late').waitFor();
+  assert.equal(await stars('td').count(), 0);
+  assert.equal((await log()).length, before);
+  for (const [selector, index] of [['#wrapped', 0], ['#lines', 0], ['#lines', 1], ['#nested', 0], ['#nested', 1]]) {
+    await stars(selector).nth(index).click();
+    await page.locator(selector + ' .bc-paragraph-result').nth(index).filter({ hasText: /段译|译文/ }).waitFor();
+  }
+  assert.deepEqual((await log()).slice(before).map(row => row.text), [
+    'We arrived. It was late.', '【P1】This is one\n【P2】1.1. Nuclear diplomacy events', 'Next paragraph.', 'First part.', 'Second part.'
+  ]);
+  assert.equal(await page.locator('#lines .bc-paragraph-result').first().innerText(), '段译 This is one\n段译 1.1. Nuclear diplomacy events');
+  await stars('#lines').first().click();
+  assert.deepEqual(await page.locator('#lines .bc-paragraph-result').allTextContents(), ['paragraph 译文 Next paragraph.']);
+  await page.evaluate(() => {
+    document.querySelector('#nested em').firstChild.data = 'Edited first part.';
+    document.querySelector('section').style.display = 'none';
+  });
+  await stars('section').waitFor({ state: 'detached' });
+  assert.deepEqual(await page.locator('#nested .bc-paragraph-result').allTextContents(), ['paragraph 译文 Second part.']);
+  await page.locator('section').evaluate(el => el.style.display = 'block');
+  await stars('section').waitFor();
+  await start();
+  assert.equal(await page.locator('.bc-paragraph-star,.bc-paragraph-result').count(), 0);
+  // Finish the explicit full-page requests before measuring passive star insertion.
+  await ready();
+  const translated = page.locator('#lines .extra-word-page-translation');
+  assert.equal(await translated.count(), 2);
+  assert.equal((await translated.first().innerText()).split('\n').length, 2);
+  assert.equal(await page.locator('#nested .extra-word-page-translation').count(), 2);
+  await stop();
+  await page.waitForFunction(() => document.querySelectorAll('.bc-paragraph-star').length === 9);
+  const after = (await log()).length;
+  await page.evaluate(() => {
+    const feed = document.createElement('section');
+    feed.id = 'feed';
+    document.body.append(feed);
+    for (let i = 0; i < 300; i++) {
+      const item = document.createElement('div');
+      item.innerHTML = '<strong>Welcome!</strong> <span>Read this paragraph.</span>';
+      feed.append(item);
+    }
+  });
+  await page.waitForFunction(() => document.querySelectorAll('#feed .bc-paragraph-star').length === 300);
+  assert.deepEqual((await log()).slice(after).map(row => row.text), []);
+  console.log('OK one star per paragraph, inline formatting, short replies, blank lines, visibility and independent results');
 }
 
 async function checkReading({ page, open, log, start, stop, ready, popup, click }) {
@@ -201,20 +280,20 @@ async function checkReading({ page, open, log, start, stop, ready, popup, click 
   assert.equal(await page.locator('.bc-paragraph-star').count(), 3);
   assert.equal((await log()).length, before);
   assert.equal(await page.locator('#sample').textContent(), full);
-  const drag = async () => {
-    const [first, last] = await page.evaluate(length => {
-      const p = document.querySelector('#sample');
+  const drag = async (selector = '#sample', text = line, overStar = false) => {
+    const [first, last] = await page.locator(selector).evaluate((p, { length, overStar }) => {
       const range = document.createRange();
       range.setStart(p.firstChild, 0);
       range.setEnd(p.firstChild, length);
       const rects = [...range.getClientRects()];
+      if (overStar) rects.push(p.querySelector('.bc-paragraph-star').getBoundingClientRect());
       return [rects[0], rects.at(-1)].map(r => ({ left: r.left, right: r.right, y: r.top + r.height / 2 }));
-    }, line.length);
+    }, { length: text.length, overStar });
     await page.mouse.move(first.left + 1, first.y);
     await page.mouse.down();
-    await page.mouse.move(last.right - 0.5, last.y, { steps: 6 });
+    await page.mouse.move(overStar ? (last.left + last.right) / 2 : last.right - 0.5, last.y, { steps: 6 });
     await page.mouse.up();
-    assert.equal(await page.evaluate(() => getSelection().toString().trim()), line);
+    assert.equal(await page.evaluate(() => getSelection().toString().trim()), text);
   };
   await drag();
   await panel.locator('[data-translation]:text("你能应付日常对话。")').waitFor();
@@ -277,4 +356,58 @@ async function checkReading({ page, open, log, start, stop, ready, popup, click 
   assert.equal((await log()).length, after);
   await page.setViewportSize(viewport);
   console.log('OK trusted multiline selection, exact paragraph star, cache, cancel, retry, dynamic text, filters and switches');
+
+  await open(`<style>body { margin:40px; font:20px/2 monospace; }</style>
+    <article><p id="word">run with me.</p><p id="comma">walk, then run.</p>
+    <p id="sentence">We walked home together.</p><p id="end">A different ending.</p>
+    <p id="optout" translate="no">Keep this private.</p><p id="edit" contenteditable>Private notes.</p></article>`);
+  await page.locator('#end .bc-paragraph-star').waitFor();
+  const lookup = page.locator('#deepseek-meaning-panel');
+  const meaning = lookup.locator('[data-meaning]:text("fast-")');
+  const sentences = (await log()).length;
+  const words = (await log('context')).length;
+  await drag('#word', 'run');
+  await meaning.waitFor();
+  await page.keyboard.press('Escape');
+  await page.mouse.click(8, 8);
+  await drag('#word', 'run');
+  await meaning.waitFor();
+  await page.keyboard.press('Shift');
+  await wait(200);
+  assert.equal((await log('context')).length, words + 2);
+  await page.locator('#word').evaluate(p => getSelection().extend(p.firstChild, p.firstChild.length));
+  await page.keyboard.press('Shift');
+  await panel.locator('[data-translation]:text("run with me.")').waitFor();
+  await page.keyboard.press('Escape');
+
+  await page.locator('article').evaluate(el => {
+    for (const type of ['mousedown', 'mouseup']) el.addEventListener(type, event => event.stopPropagation());
+  });
+  await drag('#comma', 'walk,');
+  await meaning.waitFor();
+  assert.equal(await lookup.locator('#bc-lookup-word').textContent(), 'walk');
+  await page.keyboard.press('Escape');
+  await drag('#sentence', 'We walked home together.');
+  await panel.locator('[data-translation]:text("We walked home together.")').waitFor();
+  await page.keyboard.press('Escape');
+  await drag('#end', 'A different ending.', true);
+  await panel.locator('[data-translation]:text("A different ending.")').waitFor();
+  await page.keyboard.press('Escape');
+  // A site can change the selection's privacy settings during the keyup delay.
+  await page.locator('#word').evaluate(p => {
+    getSelection().setBaseAndExtent(p.firstChild, 0, p.firstChild, 3);
+    document.addEventListener('keyup', () => { p.translate = false; }, { once: true });
+  });
+  await page.keyboard.press('Shift');
+  await wait(200);
+  assert.equal(await lookup.count(), 0);
+  for (const [selector, text] of [['#optout', 'Keep this private.'], ['#edit', 'Private']]) {
+    await drag(selector, text);
+    await wait(200);
+    assert.equal(await lookup.count(), 0);
+  }
+  assert.deepEqual((await log('context')).slice(words).map(([word]) => word), ['run', 'run', 'walk']);
+  assert.deepEqual((await log()).slice(sentences).map(row => row.text),
+    ['run with me.', 'We walked home together.', 'A different ending.']);
+  console.log('OK rapid reselection, Shift expansion, stopped events, punctuation, star and private selections');
 }

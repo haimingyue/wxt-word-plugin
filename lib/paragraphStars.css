@@ -4,6 +4,7 @@ button.bc-paragraph-star[translate="no"] {
   place-items: center !important;
   width: 24px !important;
   height: 1em !important;
+  min-height: 24px !important;
   margin-left: 3px !important;
   vertical-align: middle !important;
   font: inherit !important;
@@ -50,7 +51,7 @@ span.bc-paragraph-result[translate="no"] {
   border-left: 2px solid #d78b5c;
   font: normal .96em/1.7 system-ui, sans-serif;
   text-transform: none;
-  white-space: pre-line;
+  white-space: pre-line !important;
   text-wrap: pretty;
   overflow-wrap: anywhere;
   user-select: text;

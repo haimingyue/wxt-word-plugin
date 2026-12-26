@@ -25,7 +25,21 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: fit-content;
+  text-decoration: none;
+  border-radius: 6px;
 }
+
+.popup__eyebrow span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+.popup__eyebrow:hover span { text-decoration: underline; }
+.popup__eyebrow:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
 .popup__title {
   margin: 4px 0 6px;
@@ -181,10 +195,39 @@ body {
   transform: translateX(20px);
 }
 
-.primary-actions,
-.secondary-actions {
+.service-row {
+  border-top: 1px solid #e7e0d8;
   display: flex;
-  margin-top: 14px;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#service-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#btn-edit-service, #btn-ping {
+  margin-left: auto;
+  flex: none;
+  font: 600 12px/24px system-ui, sans-serif;
+  border: 0;
+  padding: 3px 0;
+  color: #994121;
+  background: none;
+  cursor: pointer;
+}
+#btn-ping { margin: 4px auto 0 0; }
+#btn-edit-service:hover, #btn-ping:hover { text-decoration: underline; }
+
+.primary-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .primary-btn {
@@ -226,11 +269,6 @@ body {
 .tips__item {
   display: grid;
   gap: 4px;
-}
-
-.tips__label {
-  font-size: 12px;
-  color: #75695e;
 }
 
 .tips__value {
