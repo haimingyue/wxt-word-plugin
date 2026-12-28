@@ -52,6 +52,13 @@ export const panelFixture = `<!doctype html><style>
   <div id="secondary"></div>
 </ytd-watch-flexy>`;
 
+function seek(page, seconds) {
+  return page.locator('video').evaluate((video, time) => {
+    video.currentTime = time;
+    video.dispatchEvent(new Event('seeked'));
+  }, seconds);
+}
+
 export async function checkCaptionViews(page) {
   const strip = page.locator('#yt-rt-translate-overlay');
   const source = strip.locator('[data-yt-rt-source]');
@@ -59,28 +66,82 @@ export async function checkCaptionViews(page) {
   const player = page.locator('#movie_player');
   const current = await source.innerText();
   const area = await player.boundingBox();
-  assert.equal(await position('below').getAttribute('aria-pressed'), 'true');
+  const floating = async () => {
+    const box = await strip.boundingBox();
+    assert(box && box.y >= area.y && box.y + box.height <= (await player.locator('.chrome').boundingBox()).y);
+    assert(await strip.locator('[data-yt-rt-overlay-drag]').isVisible());
+    assert.deepEqual(await player.locator('video').boundingBox(), area);
+    assert.equal((await page.locator('#below').boundingBox()).y, area.y + area.height);
+  };
+  assert.equal(await position('float').getAttribute('aria-pressed'), 'true');
+  await floating();
+  await position('below').click();
   const band = await strip.boundingBox();
   assert(band.y >= area.y + area.height);
   assert((await page.locator('#below').boundingBox()).y >= band.y + band.height);
   const panel = await page.locator('#yt-rt-translate-panel').boundingBox();
   assert(Math.abs(panel.y + panel.height - band.y - band.height) < 1);
-  await position('float').click();
-  const floating = await strip.boundingBox();
-  assert(floating.y + floating.height <= (await player.locator('.chrome').boundingBox()).y);
-  assert(await strip.locator('[data-yt-rt-overlay-drag]').isVisible());
   await position('sidebar').click();
   assert(await strip.isHidden());
   assert.equal(await page.locator('.is-active .yt-rt-item__source').innerText(), current);
   const toggle = page.locator('#yt-rt-panel-toggle-btn');
   await toggle.click();
-  assert(await source.isVisible());
+  await floating();
   await toggle.click();
   assert(await strip.isHidden());
-  await position('below').click();
+  await position('float').click();
+  await floating();
+
+  const chinese = player.locator('#yt-rt-player-controls #yt-rt-chinese-btn');
+  const overlayText = strip.locator('[data-yt-rt-translation]');
+  const rowText = page.locator('.yt-rt-item.is-active .yt-rt-item__translation');
+  const word = source.locator('[data-yt-word="color"]');
+  const anchor = await word.elementHandle();
+  assert.match(await chinese.innerText(), /显示/);
+  await chinese.click();
+  assert.match(await chinese.innerText(), /隐藏/);
+  assert(await overlayText.isHidden());
+  assert.equal(await page.locator('.yt-rt-item__translation:visible').count(), 0);
+  assert.equal(await source.innerText(), current);
+  await chinese.click();
+  assert.match(await chinese.innerText(), /遮挡/);
+  const overlayMask = overlayText.locator('button.yt-rt-mask');
+  const rowMask = rowText.locator('button.yt-rt-mask');
+  const checkMask = async (mask, open) => {
+    assert.equal(await mask.getAttribute('aria-expanded'), String(open));
+    await page.waitForFunction(([span, opacity]) => getComputedStyle(span).opacity === opacity,
+      [await mask.locator('span').elementHandle(), open ? '1' : '0']);
+  };
+  for (const mask of [overlayMask, rowMask]) {
+    await checkMask(mask, false);
+    await mask.hover();
+    await checkMask(mask, true);
+    await page.mouse.move(12, 12);
+    await checkMask(mask, false);
+  }
+  // A click on another translation must not activate the surrounding row.
+  await page.locator('.yt-rt-item').nth(4).locator('button.yt-rt-mask').click();
+  assert.equal(await source.innerText(), current);
+  // Trial checks the actual hit target without adding to the lookup history.
+  assert(await anchor.evaluate(el => el.isConnected), 'changing Chinese detached the English lookup anchor');
+  await word.click({ trial: true });
+  await page.mouse.move(12, 12);
+  await overlayMask.focus();
+  await checkMask(overlayMask, true);
+  await seek(page, 16);
+  await source.filter({ hasText: cues[4] }).waitFor();
+  await checkMask(overlayMask, false);
+  await seek(page, 12);
+  await source.filter({ hasText: current }).waitFor();
+  await checkMask(overlayMask, false);
+  await chinese.click();
+  assert.match(await chinese.innerText(), /显示/);
+  for (const text of [overlayText, rowText]) {
+    await text.filter({ hasText: '颜色' }).waitFor();
+    assert.equal(await text.locator('button.yt-rt-mask').count(), 0);
+  }
   assert.equal(await source.innerText(), current);
   assert.deepEqual(await player.boundingBox(), area);
-  assert((await strip.boundingBox()).y >= area.y + area.height);
 }
 
 export async function checkPlayer(page, requests) {
@@ -94,10 +155,6 @@ export async function checkPlayer(page, requests) {
   const sidebar = controls.locator('#yt-rt-panel-toggle-btn');
   const source = page.locator('[data-yt-rt-source]');
   const translated = page.locator('[data-yt-rt-translation]');
-  const seek = async seconds => page.locator('video').evaluate((video, time) => {
-    video.currentTime = time;
-    video.dispatchEvent(new Event('seeked'));
-  }, seconds);
   await page.waitForSelector('.yt-rt-empty:text("开启 YouTube 字幕")');
   assert.equal(requests.length, 0);
   assert.equal(await sidebar.innerText(), '加载字幕');
@@ -118,7 +175,7 @@ export async function checkPlayer(page, requests) {
   assert(await panel.isHidden());
   assert.equal(await master.getAttribute('aria-pressed'), 'true');
   assert.equal(await sidebar.getAttribute('aria-expanded'), 'false');
-  await seek(12);
+  await seek(page, 12);
   await page.waitForSelector('[data-yt-rt-translation]:text("颜色")');
   await panel.locator('.yt-rt-item__translation:text("联系起来")').waitFor({ state: 'attached' });
   assert.equal(await source.innerText(), cues[3]);
@@ -171,7 +228,7 @@ export async function checkPlayer(page, requests) {
   assert.equal(await controls.count(), 1);
   assert.equal(await sidebar.getAttribute('aria-expanded'), 'true');
   await page.setViewportSize({ width: 1308, height: 752 });
-  await seek(12);
+  await seek(page, 12);
   await checkRefresh(page, panel, master, sidebar, capture);
   await page.setViewportSize(size);
   console.log('OK player CC load, panel-only toggle, native captions, cache, current time, dark mode, compact controls and toolbar remount');

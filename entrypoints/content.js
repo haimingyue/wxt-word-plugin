@@ -5,6 +5,7 @@ import { createParagraphStars } from '../lib/paragraphStars.js';
 import { createReadingTranslation, readingSelectionText, selectionKind } from '../lib/readingTranslation.js';
 import { mountSubtitleDownload } from '../lib/subtitleDownload.js';
 import { controlsHeight, createCaptionLayout } from '../lib/captionLayout.js';
+import { createChineseCaptions } from '../lib/chineseCaptions.js';
 import { createCaptionReader, sentenceTimeline, segmentOffsets } from '../lib/captionSentences.js';
 import { createSubtitleQueue, cueAt } from '../lib/subtitleQueue.js';
 import { watchTranscript } from '../lib/youtubeTranscript.js';
@@ -94,6 +95,8 @@ let ytRtItems = [];
 const liveArchive = [];
 let subtitleDownload;
 let captionLayout;
+let chineseCaptions;
+const translationItems = new WeakMap();
 let ytRtStatusText = '等待字幕...';
 let ytRtActiveItemId = '';
 let ytRtActiveIndex = -1;
@@ -104,6 +107,7 @@ let ytRtHasFullTimeline = false;
 let stopTranscript;
 let captionMode = '';
 let ytRtCanTranslate = null;
+let translationUnavailable = '';
 let ytRtRequestedVideoKey = '';
 let ytRtLoadingPromise = null;
 let ytRtAdDetectionStartedAt = 0;
@@ -191,7 +195,7 @@ const translations = createSubtitleQueue({
       cueTranslations.set(cueCacheKey(ytRtTranscriptLoadedVideoKey, item), item.translation);
       if (cueTranslations.size > 1500) cueTranslations.delete(cueTranslations.keys().next().value);
     }
-    updateRealtimeItemTranslation(item.id, item.translation || item.error);
+    updateRealtimeItemTranslation(item);
     subtitleDownload?.refresh();
     if (ytRtItems[ytRtActiveIndex] === item) {
       renderRealtimeSubtitleOverlay(item);
@@ -210,6 +214,7 @@ function resetTranslations() {
   resetLiveCaptions();
   lastSync = 0;
   ytRtCanTranslate = null;
+  translationUnavailable = '';
   readyPromise = null;
   ytRtLoadingPromise = null;
   finishTranscriptLoad();
@@ -223,7 +228,10 @@ async function ensureRealtimeTranslationCapability() {
   readyPromise = safeSendMessageAsync({ type: 'club-ready' }).then(res => {
     if (revision !== playbackRevision) return false;
     ytRtCanTranslate = !!res?.ready;
-    if (!ytRtCanTranslate) reportSubtitleError('请在插件设置中登录 Book Club 或配置个人 Key');
+    if (!ytRtCanTranslate) {
+      translationUnavailable = res?.message || '请在插件设置中检查翻译服务';
+      reportSubtitleError(translationUnavailable);
+    }
     return ytRtCanTranslate;
   }).finally(() => { if (revision === playbackRevision) readyPromise = null; });
   return readyPromise;
@@ -348,8 +356,8 @@ function syncStars() {
 
 function addSetupActions(container, setup) {
   const choices = setup === 'account'
-    ? [['account', '登录 Book Club'], ['personal', '使用个人 Key']]
-    : setup === 'usage' ? [['account', '查看账号'], ['personal', '使用个人 Key']]
+    ? [['account', '登录 Book Club']]
+    : setup === 'usage' ? [['account', '查看账号'], ['personal', '会员个人 Key']]
     : [['personal', '修改配置']];
   for (const [section, label] of choices) {
     const button = document.createElement('button');
@@ -397,10 +405,6 @@ function clearReading() {
 
 window.addEventListener('pagehide', clearReading);
 window.addEventListener('pageshow', event => { if (event.persisted) syncStars(); });
-
-function isRightPanelShowTranslationEnabled() {
-  return getFlagBool(YT_RT_FLAG_RIGHT_PANEL_SHOW_TRANSLATION_KEY, true);
-}
 
 function getTtsAccentLabel() {
   return preferredTtsAccent === 'us' ? '口音：美式' : '口音：英式';
@@ -2104,6 +2108,7 @@ async function fetchTextViaBackground(url, options = {}) {
 function initRealtimeSubtitleTranslator() {
   if (!/(^|\.)youtube(-nocookie)?\.com$/i.test(location.hostname)) return;
   captionLayout = createCaptionLayout();
+  chineseCaptions = createChineseCaptions(getFlagBool(YT_RT_FLAG_RIGHT_PANEL_SHOW_TRANSLATION_KEY, true));
   bindRealtimeLayoutEvents();
   window.addEventListener('yt-navigate-finish', maybeSetupRealtimeSubtitleObserver);
   setInterval(maybeSetupRealtimeSubtitleObserver, 1000);
@@ -2514,6 +2519,13 @@ function setRealtimeOverlayPos(nextPos, persist = true) {
   }
 }
 
+// In player-only fullscreen the transcript covers the right of the picture.
+// Use the same visible area for measuring and saving drag positions.
+function realtimePanelOverlap() {
+  const panel = document.getElementById(YT_RT_PANEL_ID);
+  return panel?.classList.contains('is-over-player') ? panel.offsetWidth : 0;
+}
+
 function applyRealtimeOverlayPos() {
   const overlay = document.getElementById(YT_RT_OVERLAY_ID);
   if (!overlay || overlay.classList.contains('is-below') || overlay.classList.contains('is-list-only')) return;
@@ -2527,7 +2539,12 @@ function applyRealtimeOverlayPos() {
     return Math.min(100 - (margin + end) * 100 / full, Math.max((margin + start) * 100 / full, percent));
   };
   const controls = controlsHeight(overlay.closest('#movie_player'), parent.clientWidth);
-  overlay.style.left = `${clamp(pos.xPct, overlay.offsetWidth, parent.clientWidth)}%`;
+  const overlap = realtimePanelOverlap();
+  const width = parent.clientWidth - overlap;
+  if (width <= 0) return;
+  const maxWidth = overlap ? Math.floor(width * 0.94) + 'px' : '';
+  if (overlay.style.maxWidth !== maxWidth) overlay.style.maxWidth = maxWidth;
+  overlay.style.left = `${clamp(pos.xPct, overlay.offsetWidth, width) * width / parent.clientWidth}%`;
   overlay.style.top = `${clamp(pos.yPct, overlay.offsetHeight, parent.clientHeight, 24, controls)}%`;
 }
 
@@ -2566,7 +2583,7 @@ function syncRealtimeToggleLayout() {
   if (!container) return;
   if (controls.parentElement !== container) container.appendChild(controls);
   controls.classList.toggle('is-floating', !bar);
-  controls.classList.toggle('is-compact', (player || container).clientWidth < 760);
+  controls.classList.toggle('is-compact', (player || container).clientWidth < 840);
 }
 
 function needsSubtitleLoad() {
@@ -2675,6 +2692,7 @@ function enableRealtimeOverlayDrag(overlay) {
     if (!container) return;
     event.preventDefault();
     boundRect = container.getBoundingClientRect();
+    boundRect.width -= realtimePanelOverlap();
     dragging = true;
     overlay.classList.add('is-dragging');
     document.addEventListener('pointermove', onPointerMove);
@@ -3359,7 +3377,7 @@ function applyLoadedRealtimeItems(videoKey, items, mode = '字幕轨预译') {
   ytRtActiveItemId = '';
   ytRtActiveIndex = -1;
   ytRtLastPlaybackSeconds = -1;
-  if (!ytRtCanTranslate) reportSubtitleError('请在插件设置中登录 Book Club 或配置个人 Key');
+  if (!ytRtCanTranslate) reportSubtitleError(translationUnavailable);
   renderRealtimeSubtitleOverlay(null);
   // A replacement track can reuse row IDs even when the text has changed.
   renderRealtimeSubtitleList();
@@ -3830,16 +3848,14 @@ function updateRealtimeActiveRow(shouldScroll = false, instant = false) {
   if (!target) return;
   target.classList.add('is-active');
   target.setAttribute('aria-current', 'time');
-  if (isRightPanelShowTranslationEnabled()) {
-    if (current && current !== target) {
-      const previous = current.querySelector('.yt-rt-item__translation.is-empty');
-      if (previous) { previous.textContent = ''; previous.classList.remove('is-pending-active'); }
-    }
-    const pending = target.querySelector('.yt-rt-item__translation.is-empty');
-    if (pending) {
-      pending.textContent = translationNotice || '正在翻译该句';
-      pending.classList.add('is-pending-active');
-    }
+  if (current && current !== target) {
+    const previous = current.querySelector('.yt-rt-item__translation.is-empty');
+    if (previous) { previous.textContent = ''; previous.classList.remove('is-pending-active'); }
+  }
+  const pending = target.querySelector('.yt-rt-item__translation.is-empty');
+  if (pending && !pending.hidden) {
+    pending.textContent = translationNotice || '正在翻译该句';
+    pending.classList.add('is-pending-active');
   }
   if (shouldScroll && !ytRtPanelCollapsed) {
     scrollActiveRowInList(listEl, target, instant);
@@ -3873,18 +3889,32 @@ function scrollActiveRowInList(listEl, rowEl, instant) {
   });
 }
 
-function updateRealtimeItemTranslation(itemId, translation) {
-  if (!isRightPanelShowTranslationEnabled()) return;
+function updateRealtimeItemTranslation(item) {
   const listEl = document.querySelector(`#${YT_RT_PANEL_ID} [data-yt-rt-list]`);
   if (!listEl) return;
-  const selector = `[data-yt-rt-item-id="${escapeAttr(itemId)}"] .yt-rt-item__translation`;
+  const selector = `[data-yt-rt-item-id="${escapeAttr(item.id)}"] .yt-rt-item__translation`;
   const rowTranslation = listEl.querySelector(selector);
-  if (!rowTranslation) return;
-  const cleanTranslation = String(translation || '').trim();
-  const placeholder = itemId === ytRtActiveItemId ? '正在翻译该句' : '';
-  rowTranslation.textContent = cleanTranslation || placeholder;
-  rowTranslation.classList.toggle('is-empty', !cleanTranslation);
-  rowTranslation.classList.toggle('is-pending-active', !cleanTranslation && itemId === ytRtActiveItemId);
+  if (rowTranslation) renderRowTranslation(rowTranslation, item);
+}
+
+function renderRowTranslation(line, item) {
+  translationItems.set(line, item);
+  const pending = !item.translation && !item.error;
+  const active = item.id === ytRtActiveItemId;
+  line.classList.toggle('is-empty', pending);
+  line.classList.toggle('is-pending-active', pending && active);
+  chineseCaptions.render(line, item, item.error || (active ? translationNotice || '正在翻译该句' : ''));
+}
+
+function refreshChineseCaptions() {
+  // Keep the mounted page, English word anchors and translation queue intact.
+  const lines = document.querySelectorAll(`#${YT_RT_PANEL_ID} .yt-rt-item__translation`);
+  for (const line of lines) {
+    const item = translationItems.get(line);
+    if (item) renderRowTranslation(line, item);
+  }
+  renderRealtimeSubtitleOverlay(ytRtItems[ytRtActiveIndex]);
+  updateRealtimeActiveRow(true, true);
 }
 
 function loadRealtimeTranscript(forceReload = false) {
@@ -4176,7 +4206,7 @@ function ensureRealtimeSubtitleUi() {
           <div class="yt-rt-position" role="group" aria-label="字幕位置">
             <button type="button" data-caption-position="below" title="在视频下方显示双语字幕">画面下方</button>
             <button type="button" data-caption-position="float" title="在画面上显示可拖动的字幕">悬浮</button>
-            <button type="button" data-caption-position="sidebar" title="仅在右侧显示，收起侧栏时恢复画面下方字幕">仅侧栏</button>
+            <button type="button" data-caption-position="sidebar" title="仅在右侧显示，收起侧栏时临时显示悬浮字幕">仅侧栏</button>
           </div>
         </div>
       </div>
@@ -4229,12 +4259,22 @@ function ensureRealtimeSubtitleUi() {
         <span class="yt-rt-control-label">实时翻译</span>
         <span class="yt-rt-switch" aria-hidden="true"></span>
       </button>
+      <button id="yt-rt-chinese-btn" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M1 10Q10 -3 19 10Q10 23 1 10Z"/>
+          <circle cx="10" cy="10" r="2.8"/>
+          <path class="yt-rt-eye-slash" d="M3 3l14 14"/>
+          <path class="yt-rt-eye-mask" d="M7 10h6" stroke-width="3.5"/>
+        </svg>
+        <span class="yt-rt-control-label"></span>
+      </button>
       <button id="${YT_RT_PANEL_TOGGLE_ID}" type="button" aria-controls="${YT_RT_PANEL_ID}">
         <svg viewBox="0 0 20 20" aria-hidden="true">
           <rect x="2" y="3" width="16" height="14" rx="2"/><path d="M11.5 3v14M14 7h1.5M14 10h1.5"/>
         </svg>
         <span class="yt-rt-control-label"></span>
       </button>`;
+    chineseCaptions.bind(controls.querySelector('#yt-rt-chinese-btn'), refreshChineseCaptions);
     controls.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
@@ -4346,18 +4386,11 @@ function renderRealtimeSubtitleOverlay(item) {
   }
 
   const source = String(item.source || '').trim();
-  const translation = String(item.translation || '').trim();
-  sourceEl.innerHTML = buildRealtimeSourceHtml(source);
-  if (ytRtCanTranslate === false) {
-    translationEl.textContent = '';
-    translationEl.style.display = 'none';
-    translationEl.classList.remove('is-loading');
-  } else {
-    const pendingText = translation || item.error || translationNotice || '翻译中';
-    translationEl.textContent = pendingText;
-    translationEl.style.display = 'block';
-    translationEl.classList.toggle('is-loading', !translation);
-  }
+  if (sourceEl.textContent !== source) sourceEl.innerHTML = buildRealtimeSourceHtml(source);
+  const available = ytRtCanTranslate !== false;
+  translationEl.classList.toggle('is-loading', available && !item.translation);
+  chineseCaptions.render(translationEl, available ? item : null,
+    available ? item.error || translationNotice || '翻译中' : '');
   overlay.classList.add('is-active');
   syncRealtimeOverlayLayout();
 }
@@ -4401,7 +4434,6 @@ function renderRealtimeSubtitleList(pageStart, appendLive = false) {
     listEl.appendChild(button);
   }
   if (start > 0) pageButton('前面的字幕', start - 240);
-  const showTranslation = isRightPanelShowTranslationEnabled();
   items.forEach((item) => {
     if (rendered.has(item.id)) return;
     const row = document.createElement('article');
@@ -4448,21 +4480,10 @@ function renderRealtimeSubtitleList(pageStart, appendLive = false) {
 
     row.appendChild(playBtn);
     row.appendChild(source);
-    if (showTranslation) {
-      const translation = document.createElement('div');
-      const translated = String(item.translation || item.error || '').trim();
-      translation.className = 'yt-rt-item__translation';
-      if (translated) {
-        translation.textContent = translated;
-      } else {
-        translation.textContent = item.id === ytRtActiveItemId ? '正在翻译该句' : '';
-        translation.classList.add('is-empty');
-        if (item.id === ytRtActiveItemId) {
-          translation.classList.add('is-pending-active');
-        }
-      }
-      row.appendChild(translation);
-    }
+    const translation = document.createElement('div');
+    translation.className = 'yt-rt-item__translation';
+    renderRowTranslation(translation, item);
+    row.appendChild(translation);
     listEl.appendChild(row);
   });
   if (start + 240 < ytRtItems.length) pageButton('后面的字幕', start + 240);

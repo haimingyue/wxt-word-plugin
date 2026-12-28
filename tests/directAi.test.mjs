@@ -1,6 +1,23 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { providers, readDirectSettings, resolveDirect, resolveEndpoint, requestDirect, testProfile } from '../lib/directAi.ts'
+import { personalKeyAccess } from '../lib/bookClub.ts'
+
+test('only an active VIP or SVIP session may configure or use a personal key', () => {
+  const session = Date.now() + 60_000
+  const expires = session - 30_000
+  for (const tier of ['vip', 'svip']) {
+    const membership = { active: true, tier, expires_at: new Date(expires).toISOString() }
+    assert.deepEqual(personalKeyAccess({ id: 'reader', membership }, session), { userId: 'reader', expires })
+    assert.equal(personalKeyAccess({ id: 'reader', membership: { ...membership, expires_at: null } }, session).expires, session)
+    assert.throws(() => personalKeyAccess({ id: 'reader', membership }, Date.now() - 1), { status: 403 })
+  }
+  for (const membership of [undefined, {}, { active: false, tier: 'vip' }, { active: 'false', tier: 'svip' },
+    { active: true, tier: 'free' }, { active: true, tier: 'vip', expires_at: 'invalid' },
+    { active: true, tier: 'vip', expires_at: new Date(0).toISOString() }]) {
+    assert.throws(() => personalKeyAccess({ id: 'reader', membership }, session), { status: 403 })
+  }
+})
 
 const endpoints = {
   deepseek: 'https://api.deepseek.com/chat/completions',

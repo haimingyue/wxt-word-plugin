@@ -5,7 +5,7 @@ import { DirectAIError, type DirectAIConnection, type DirectAIMessage } from '..
 
 const providerIds = ['deepseek', 'openai', 'gemini', 'claude', 'qwen', 'siliconflow', 'custom'] as const
 export type ProviderId = typeof providerIds[number]
-export type DirectProfile = { key: string; endpoint: string; model: string }
+export type DirectProfile = { key: string; endpoint: string; model: string; owner?: string }
 export type DirectSettings = { provider: ProviderId; profiles: Record<ProviderId, DirectProfile> }
 
 export const providers = providerIds.map(id => {
@@ -27,7 +27,10 @@ export function readDirectSettings(saved: unknown): DirectSettings {
   for (const { id, endpoint, model } of providers) {
     const item = raw.profiles?.[id]
     if (item) {
-      profiles[id] = { key: text(item.key), endpoint: text(item.endpoint), model: text(item.model) }
+      profiles[id] = {
+        key: text(item.key), endpoint: text(item.endpoint), model: text(item.model),
+        ...(item.owner ? { owner: item.owner } : {})
+      }
     } else if (id === 'deepseek' && !raw.profiles) {
       const legacy = text(raw.model)
       profiles[id] = { key: text(raw.key), endpoint, model: legacy && legacy !== 'deepseek-chat' ? legacy : model }

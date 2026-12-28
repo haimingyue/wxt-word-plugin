@@ -34,7 +34,7 @@ try {
       '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>;127.0.0.1:8000']
   });
   const cdp = await context.browser().newBrowserCDPSession();
-  const { id } = await cdp.send('Extensions.loadUnpacked', { path: resolve('.output/chrome-mv3') });
+  const { id } = await cdp.send('Extensions.loadUnpacked', { path: resolve('.output/chrome-mv3-test') });
   const sw = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 8000 });
   assert(sw.url().startsWith('chrome-extension://' + id + '/'));
   await sw.evaluate(base => chrome.storage.local.set({ clubSettings: { base } }), base);
@@ -44,7 +44,7 @@ try {
   page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 160)); });
   if (!process.env.OPTIONS_ONLY) await checkExperience({ page, sw, base });
   await checkOptions(page, sw, id, base);
-  if (process.env.OPTIONS_ONLY) return;
+  if (process.env.OPTIONS_ONLY || process.env.PERSONAL_ONLY) return;
   await page.route('https://example.org/**', r => r.fulfill({ contentType: 'text/html; charset=utf-8', body: '<p>😀 I run and run into a friend every day.</p>' }));
   await page.goto('https://example.org/article?private=1');
   async function select(start, length) {

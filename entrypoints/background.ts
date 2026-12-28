@@ -4,7 +4,7 @@ import { appendExample, chooseNote, findMatchingNotes, saveVocabulary } from '..
 import { providers, readDirectSettings, requestDirect, resolveDirect } from '../lib/directAi';
 import { pagePrompt, pageResults } from '../lib/pageText.js';
 import { segmentOffsets } from '../lib/captionSentences.js';
-import { ClubError, contextPayload, request, server, translateCues } from '../lib/bookClub';
+import { ClubError, contextPayload, membershipRequired, personalKeyAccess, production, request, server, translateCues } from '../lib/bookClub';
 export default defineBackground(() => {
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 chrome.storage.sync.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
@@ -148,6 +148,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     'auth-sms-login': () => loginBackend(payload, true),
     'auth-logout': async () => { await chrome.storage.local.remove('clubSession'); },
     'auth-get-status': async () => ({ auth: await getAuthState(!!payload.refresh) }),
+    'auth-personal-access': async () => {
+      const auth = await account();
+      if (payload.base !== auth.base) throw new ClubError('服务已切换，请重新打开设置', 409);
+      return requirePersonalKey(auth);
+    },
     'club-lookup': () => dictionary(payload.word, payload.full ? 'full' : 'basic'),
     'club-context': async () => ({ result: await resolveSelection(payload) }),
     'club-history': () => recordLookup(payload, sender),
@@ -756,7 +761,7 @@ async function account() {
   const provider = clubSettings.provider ?? 'deepseek';
   const session = clubSession?.base === base && clubSession.expires > Date.now() ? clubSession : null;
   return {
-    base, token: session?.token || '', username: session?.username || '',
+    base, token: session?.token || '', username: session?.username || '', expires: session?.expires,
     history: !!clubSettings.history, direct: !!clubSettings.direct,
     provider, profile: personal?.profiles[provider], sessionSignal
   };
@@ -764,7 +769,7 @@ async function account() {
 
 async function clubRequest(path, body, { auth, optional = false, signal, timeout } = {}) {
   const current = auth || await account();
-  if (!optional && !current.token) throw new ClubError('请先选择翻译方式', 401);
+  if (!optional && !current.token) throw new ClubError('请先登录 Book Club', 401);
   const epoch = generation;
   try {
     const data = await request(current.base, path, body, { token: current.token, signal, timeout });
@@ -785,6 +790,17 @@ async function getAuthState(refresh = false) {
     auth.username = user.name || user.email;
   }
   return { loggedIn: !!auth.token, username: auth.username, base: auth.base };
+}
+
+async function requirePersonalKey(auth, signal = auth.sessionSignal) {
+  if (!auth.token) throw new ClubError('请先登录 Book Club，个人 Key 仅限 VIP 或 SVIP 使用。', 401);
+  // A local development server must never grant membership in a release build.
+  if (auth.base !== production && !import.meta.env.DEV && import.meta.env.MODE !== 'test') {
+    throw new ClubError('请切换到 Book Club 正式服务并登录会员账号。', 409);
+  }
+  const user = await clubRequest('/auth/me', undefined, { auth, signal, timeout: 6000 });
+  signal.throwIfAborted();
+  return personalKeyAccess(user, auth.expires);
 }
 
 async function loginServer(expected) {
@@ -926,13 +942,13 @@ async function translationService() {
   const auth = await account();
   if (!auth.direct) return {
     ready: !!auth.token, direct: false, label: 'Book Club',
-    message: auth.token ? '' : '登录 Book Club 或使用个人 Key 即可翻译'
+    message: auth.token ? '' : '请先登录 Book Club，个人 Key 仅限 VIP 或 SVIP 使用。'
   };
   const provider = providers.find(item => item.id === auth.provider);
   const info = { direct: true, label: '个人 Key · ' + (provider?.label.split('（')[0] || '待设置'),
     model: auth.profile?.model || '' };
   try { await directRoute(auth); return { ...info, ready: true }; }
-  catch (error) { return { ...info, ready: false, message: error.message }; }
+  catch (error) { return { direct: true, ready: false, message: error.message, status: error.status }; }
 }
 
 async function deepseekMeaningHandler(payload) {
@@ -2284,26 +2300,37 @@ async function fetchYoutubeText(rawUrl, sender) {
 
 // Only the trusted extension settings select the destination and credentials.
 // Keep the original snapshot through permission checks and request completion.
-async function directRoute(auth) {
-  if (!auth.direct || !auth.profile?.key) throw new ClubError('请在设置中配置个人 Key 或切回 Book Club', 401);
+async function directRoute(auth, signal = auth.sessionSignal) {
+  const access = await requirePersonalKey(auth, signal);
+  if (!auth.direct || !auth.profile?.key) throw new ClubError('请在设置中配置个人 Key 或切回 Book Club', 409);
+  if (!auth.profile.owner) throw new ClubError('旧版配置未绑定账号，请重新输入个人 Key 并保存。', 409);
+  if (auth.profile.owner !== access.userId) {
+    throw new ClubError('此配置属于其他账号，请设置自己的个人 Key 或切回 Book Club。', 409);
+  }
   let route;
   try { route = resolveDirect(auth.provider, auth.profile); }
   catch (error) { throw new ClubError(error.message, 409); }
   if (!await chrome.permissions.contains({ origins: [route.permission] })) {
     throw new ClubError('尚未授权此 API 地址，请到翻译设置重新保存并授权', 403);
   }
+  signal.throwIfAborted();
+  if (access.expires <= Date.now()) throw new ClubError(membershipRequired, 403);
   return route;
 }
 
 async function personalChat(auth, messages, parent) {
   const signal = parent ? AbortSignal.any([parent, auth.sessionSignal]) : auth.sessionSignal;
   try {
-    const route = await directRoute(auth);
+    const route = await directRoute(auth, signal);
     signal.throwIfAborted();
     const result = await requestDirect(route, messages, signal);
     signal.throwIfAborted();
     return result;
   } catch (error) {
+    if (error instanceof ClubError && error.status === 401) {
+      error.setup = 'account';
+      throw error;
+    }
     signal.throwIfAborted();
     if (error instanceof ClubError || ['configuration', 'authentication', 'quota', 'network'].includes(error.code)) {
       error.setup = 'personal';

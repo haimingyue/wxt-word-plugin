@@ -10,7 +10,7 @@ type Auth = { loggedIn: boolean; username: string; base: string }
 type Challenge = { attemptId: string; expiresIn: number; resendAfter: number }
 type Captcha = { captcha_id: string; image: string }
 const props = defineProps<{ base: string; saving: boolean; active: boolean }>()
-const emit = defineEmits<{ server: [base: string]; translation: []; personal: [] }>()
+const emit = defineEmits<{ server: [base: string]; translation: [] }>()
 const user = ref(''), busy = ref('init'), error = ref('')
 type Method = 'wechat' | 'sms' | 'email'
 const method = ref<Method>('wechat')
@@ -36,7 +36,10 @@ const canLogin = computed(() => method.value === 'sms'
   : !!(email.value.trim() && password.value && captcha.value && captchaCode.value.trim()))
 const tick = window.setInterval(() => { now.value = Date.now() }, 1000)
 window.addEventListener('pagehide', cancelWechat)
-watch(() => props.active, active => { if (!active) cancelWechat() })
+watch(() => props.active, active => {
+  if (!active) cancelWechat()
+  else if (!busy.value) void readAccount()
+})
 onBeforeUnmount(() => {
   cancelWechat()
   window.removeEventListener('pagehide', cancelWechat)
@@ -209,14 +212,19 @@ async function changeServer(event: Event) {
   finally { busy.value = '' }
 }
 
-onMounted(async () => {
+async function readAccount() {
+  busy.value = 'init'
   try {
     const { auth } = await message<{ auth: Auth }>('auth-get-status', { refresh: true })
-    if (auth.loggedIn) user.value = auth.username || 'Book Club 用户'
-  } catch (err) { error.value = errorText(err) }
+    user.value = auth.loggedIn ? auth.username || 'Book Club 用户' : ''
+  } catch (err) {
+    user.value = ''
+    error.value = errorText(err)
+  }
   finally { busy.value = '' }
   if (!user.value) void discoverWechat()
-})
+}
+onMounted(readAccount)
 </script>
 
 <template>
@@ -226,7 +234,7 @@ onMounted(async () => {
       <div>
         <h1>{{ user || '登录 Book Club' }}</h1>
         <p v-if="user" class="success signed-in">已登录，可返回原网页继续阅读</p>
-        <p v-else class="hint">使用账号额度，或免登录配置个人 Key。</p>
+        <p v-else class="hint">登录后可使用账号额度。配置个人 Key 需要 VIP 或 SVIP。</p>
       </div>
     </div>
     <p v-if="busy === 'init'" class="hint" role="status">正在读取账号…</p>
@@ -242,10 +250,6 @@ onMounted(async () => {
       <p v-if="error" role="alert" class="error">{{ error }}</p>
     </template>
     <form v-else id="credentials" class="stack" @submit.prevent="login">
-      <button type="button" id="use-personal" :disabled="!!busy && !waiting" @click="emit('personal')">
-        使用个人 Key
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-      </button>
       <div role="group" aria-label="登录方式" class="segmented methods">
         <button type="button" id="login-wechat" :aria-pressed="method === 'wechat'" :disabled="!!busy && !waiting" @click="selectMethod('wechat')">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4m10 0h4v4m0 8v4h-4M7 20H3v-4M3 12h18"/></svg>

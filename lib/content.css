@@ -827,7 +827,7 @@ ytd-watch-flexy.yt-rt-vertical-view-active.yt-rt-target-player-container
   #yt-rt-translate-panel .yt-rt-panel__actions { margin-left: 0; }
 }
 
-/* Keep the two player actions together as YouTube remounts its toolbar. */
+/* Keep the player actions together as YouTube remounts its toolbar. */
 #yt-rt-player-controls {
   position: relative;
   z-index: 2;
@@ -892,6 +892,11 @@ ytd-watch-flexy.yt-rt-vertical-view-active.yt-rt-target-player-container
   background: #fcf0e9;
 }
 #yt-rt-player-controls [aria-expanded="true"]:not(.is-loading-needed):hover { background: #ffe1cf; }
+#yt-rt-player-controls #yt-rt-toggle-btn[aria-pressed="false"] + #yt-rt-chinese-btn,
+#yt-rt-chinese-btn:not([data-mode="hidden"]) .yt-rt-eye-slash,
+#yt-rt-chinese-btn:not([data-mode="masked"]) .yt-rt-eye-mask,
+#yt-rt-chinese-btn:not([data-mode="visible"]) circle { display: none; }
+#yt-rt-chinese-btn[data-mode="masked"] svg { color: #ffdfbd; }
 #yt-rt-player-controls.is-compact .yt-rt-control-label { display: none; }
 #yt-rt-player-controls.is-compact button { padding: 0 6px; min-width: 34px; }
 #yt-rt-player-controls.is-compact { gap: 4px; margin: 0 3px; }
@@ -917,9 +922,6 @@ ytd-watch-flexy.yt-rt-vertical-view-active.yt-rt-target-player-container
   margin: auto;
   width: fit-content;
   max-width: 100%;
-  padding: 8px 16px;
-  background: rgb(12 13 16 / 88%);
-  border-radius: 9px;
 }
 
 /* Keep the reading strip in the page during short gaps between sentences. */
@@ -1018,10 +1020,61 @@ ytd-watch-flexy.yt-rt-vertical-view-active.yt-rt-target-player-container
   font-size: clamp(15px, 2.1cqw, 21px);
   font-weight: 500;
 }
+#yt-rt-translate-overlay :is(.yt-rt-overlay__source,.yt-rt-overlay__translation):empty,
+#yt-rt-translate-overlay [hidden] { display: none !important; }
+
+/* Independent backings keep the picture visible beside the shorter line. */
+#yt-rt-translate-overlay:not(.is-below) :is(.yt-rt-overlay__source,.yt-rt-overlay__translation) {
+  box-sizing: border-box;
+  padding: 2px 11px;
+  border-radius: 6px;
+  background: rgb(64 68 73 / 56%);
+  backdrop-filter: blur(2px);
+  text-shadow: 0 1px 2px #0009;
+  font-size: clamp(16px, 2.18cqw, 26px);
+  line-height: 1.27;
+}
+#yt-rt-translate-overlay:not(.is-below) .yt-rt-overlay__translation {
+  margin-top: 2px;
+  font-family: 'PingFang SC', system-ui, sans-serif;
+  font-size: clamp(14px, 1.84cqw, 22px);
+  line-height: 1.34;
+  color: #ffedcd;
+}
 #yt-rt-translate-overlay .yt-rt-overlay__translation.is-loading { font-size: 14px; }
+
+#yt-rt-translate-overlay button.yt-rt-mask,
+#yt-rt-translate-panel button.yt-rt-mask {
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 0 6px;
+  background: var(--bc-rule, #ffffff30);
+  color: inherit;
+  font: inherit;
+  letter-spacing: normal;
+  text-shadow: inherit;
+  text-align: inherit;
+  text-transform: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: help;
+  pointer-events: auto;
+  user-select: none;
+}
+#yt-rt-translate-overlay:not(.is-below) .yt-rt-overlay__translation:has(.yt-rt-mask) { padding: 0; }
+#yt-rt-translate-overlay:not(.is-below) button.yt-rt-mask { background: none; padding: 2px 11px; }
+#yt-rt-translate-overlay button.yt-rt-mask:focus-visible { outline: 2px solid #ffdfbd; }
+:is(#yt-rt-translate-overlay,#yt-rt-translate-panel) .yt-rt-mask span { opacity: 0; transition: opacity .15s; }
+:is(#yt-rt-translate-overlay,#yt-rt-translate-panel) .yt-rt-mask[aria-expanded="true"] span { opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
   #yt-rt-player-controls .yt-rt-switch::after { transition: none; }
+  :is(#yt-rt-translate-overlay,#yt-rt-translate-panel) .yt-rt-mask span { transition: none; }
 }
 
 ytd-watch-flexy.yt-rt-hide-native-captions .ytp-caption-window-container,

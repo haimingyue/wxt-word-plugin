@@ -176,9 +176,26 @@ def login(body: LoginRequest):
     return dict(access_token="fixture-token", expires_in=300, user={"id": user.id, "name": "测试用户"})
 
 
+membership = {"tier": "vip"}
+
+
+@app.post("/fixture-membership")
+def set_membership(tier: str):
+    assert tier in ("free", "vip", "svip", "offline", "other")
+    membership["tier"] = tier
+    return membership
+
+
 @app.get("/auth/me")
 def me(authorization: str = Header("")):
-    return dict(id=current(authorization).id, name="测试用户", email=None)
+    user_id = current(authorization).id
+    tier = membership["tier"]
+    if tier == "offline":
+        raise HTTPException(503)
+    if tier == "other":
+        user_id, tier = "second", "svip"
+    return dict(id=user_id, name="测试用户", email=None,
+                membership={"active": tier != "free", "tier": tier if tier != "free" else None})
 
 
 sms = {"enabled": True, "attempt": 0}

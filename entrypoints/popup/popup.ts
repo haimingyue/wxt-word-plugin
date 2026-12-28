@@ -130,7 +130,6 @@ async function readService() {
   serviceLabel.textContent = !service.ready ? '词典可用 · 翻译待设置'
     : [service.label, service.model].filter(Boolean).join(' · ');
   serviceLabel.title = serviceLabel.textContent;
-  editServiceBtn.hidden = !service.ready;
 }
 
 function showProgress() {
@@ -166,7 +165,9 @@ function renderPopupState() {
   selectionToggleEl.checked = prefs.selectionMeaningEnabled !== false;
   starsToggleEl.checked = prefs.paragraphStarsEnabled !== false;
   const needsSetup = !service.ready && !pageTranslated;
-  loginBtn.hidden = personalBtn.hidden = !needsSetup;
+  loginBtn.hidden = !needsSetup || (service.direct && service.status !== 401);
+  personalBtn.hidden = !needsSetup || !service.direct;
+  editServiceBtn.hidden = needsSetup;
   translatePageBtn.hidden = needsSetup;
   translatePageBtn.disabled = retryPageBtn.disabled = pendingAction;
   translatePageBtn.classList.toggle('is-restoring', pageTranslated);
@@ -177,7 +178,7 @@ function renderPopupState() {
   if (setup === 'account' || setup === 'usage') editServiceBtn.dataset.section = 'account';
   else editServiceBtn.dataset.section = service.direct ? 'personal' : 'translation';
   editServiceBtn.textContent = editServiceBtn.dataset.section === 'account' ? '查看账号' : '修改配置';
-  pageStateEl.textContent = needsSetup ? (service.direct ? service.message : '设置后回到原段落，点星标即可翻译。')
+  pageStateEl.textContent = needsSetup ? service.message
     : !pageTranslated ? '优先翻译当前屏幕，再继续翻译整页。'
     : error ? (count ? '已译 ' + count + ' / ' + total + ' 段。' : '') + error
     : !total ? '尚未找到可翻译的英文，正在等待页面内容。'

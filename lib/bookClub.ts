@@ -4,6 +4,7 @@ import { cleanChineseMeaning } from '../../book-club/src/components/reader/chine
 export const production = 'https://books-club.cn/api'
 export const development = 'http://127.0.0.1:8000'
 export const server = (value: unknown) => value === development ? development : production
+export const membershipRequired = '配置和使用个人 Key 需要有效的 VIP 或 SVIP。'
 
 export class ClubError extends Error {
   status: number
@@ -13,6 +14,22 @@ export class ClubError extends Error {
     this.status = status
     this.retryMs = retryMs
   }
+}
+
+// Only a fresh authenticated profile can grant access. A balance, a future
+// subscription or the presence of a saved provider key is not a membership.
+export function personalKeyAccess(user: {
+  id?: string
+  membership?: { active?: boolean; tier?: string; expires_at?: string | null }
+}, sessionExpires: number) {
+  const membership = user.membership
+  const expires = membership?.expires_at == null
+    ? sessionExpires : Math.min(sessionExpires, Date.parse(membership.expires_at))
+  if (!user.id || membership?.active !== true || !['vip', 'svip'].includes(membership.tier ?? '') ||
+      !Number.isFinite(expires) || expires <= Date.now()) {
+    throw new ClubError(membershipRequired, 403)
+  }
+  return { userId: user.id, expires }
 }
 
 type Options = { token?: string; signal?: AbortSignal; timeout?: number }
@@ -39,7 +56,8 @@ export async function request(base: string, path: string, body?: unknown, option
     const messages: Record<number, string> = {
       401: login ? '邮箱或密码错误' : '登录已失效，请在插件设置里重新登录',
       402: 'AI 额度不足，请查看 Book Club 账户额度',
-      403: login ? '验证码错误或已过期，请重试' : '当前账号没有使用权限',
+      403: login ? '验证码错误或已过期，请重试'
+        : data?.detail?.code === 'membership_required' ? membershipRequired : '当前账号没有使用权限',
       422: login ? '请检查邮箱、密码和验证码' : '请求参数无效，请缩短选中的内容后重试',
       429: '服务繁忙，稍后自动重试',
       502: '翻译结果不完整', 503: 'AI 服务暂不可用', 504: 'AI 请求超时',
